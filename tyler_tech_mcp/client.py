@@ -423,7 +423,7 @@ class TylerTechClient:
             "sortBy": "NewestToOldest",
         }
         raw = self._request_json("POST", "/filinghistory/filing/drafts", json_body=body)
-        return parse_history_response(raw, portal_code=self.profile.portal_code)
+        return parse_history_response(raw, portal_code=self.profile.portal_code, default_status="Draft")
 
     def get_envelope_details(
         self,
@@ -432,19 +432,22 @@ class TylerTechClient:
         envelope_key: str = "",
         include_parties: bool = True,
     ) -> dict[str, Any]:
-        """Fetch full envelope details via `POST /api/envelope/details` + parties."""
-        body: dict[str, Any] = {}
-        if envelope_key and envelope_key != "00000000-0000-0000-0000-000000000000":
-            body["envelopeKey"] = envelope_key
-        if envelope_id:
-            body["efmEnvelopeId"] = str(envelope_id)
-            body["envelopeId"] = str(envelope_id)
-        raw = self._request_json("POST", "/envelope/details", json_body=body)
+        """Fetch full envelope details via live Tyler `GET /api/envelope/details/{key}/{efmId}`."""
+        zero_guid = "00000000-0000-0000-0000-000000000000"
+        ek = (envelope_key or "").strip() or zero_guid
+        eid = str(envelope_id or "").strip()
+        if eid:
+            raw = self._request_json("GET", f"/envelope/details/{ek}/{eid}")
+        elif ek and ek != zero_guid:
+            raw = self._request_json("GET", f"/envelope/details/{ek}")
+        else:
+            raise ValueError("envelope_id or envelope_key is required for get_envelope_details.")
         parties_raw = None
-        eff_key = envelope_key or (
-            raw.get("envelope", {}).get("envelopeKey") if isinstance(raw, dict) and isinstance(raw.get("envelope"), dict) else ""
+        eff_key = (
+            envelope_key
+            or (raw.get("envelope", {}).get("envelopeKey") if isinstance(raw, dict) and isinstance(raw.get("envelope"), dict) else "")
         )
-        if include_parties and eff_key and eff_key != "00000000-0000-0000-0000-000000000000":
+        if include_parties and eff_key and eff_key != zero_guid:
             try:
                 parties_raw = self._request_json("GET", f"/parties/all/get/{eff_key}")
             except Exception:
@@ -461,8 +464,13 @@ class TylerTechClient:
     ) -> dict[str, Any]:
         """Download an Original or File-Stamped document via `POST /api/document/download` with SHA-256."""
         url = f"{self.profile.api_base}/document/download"
-        payload = {"documentId": doc_payload} if isinstance(doc_payload, str) else doc_payload
-        resp = self._client.post(url, json=payload)
+        # Live Tyler OfsEfsp expects JSON.stringify(hashString) with Accept: application/octet-stream
+        payload: Any = doc_payload
+        if isinstance(doc_payload, dict):
+            h = doc_payload.get("transmittedHash") or doc_payload.get("originalHash") or doc_payload.get("hash")
+            if h:
+                payload = str(h)
+        resp = self._client.post(url, json=payload, headers={"Accept": "application/octet-stream"})
         if self._is_auth_redirect(resp):
             if self._refresh_jwt_from_claims():
                 resp = self._client.post(url, json=payload)

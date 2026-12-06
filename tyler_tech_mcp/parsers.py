@@ -22,15 +22,56 @@ from .config import DEFAULT_MAX_ATTACHMENT_BYTES, DEFAULT_MAX_ENVELOPE_BYTES, UR
 _STATUS_PRIORITY: dict[str, int] = {
     "Rejected": 100,
     "Returned For Correction": 95,
+    "Returned To Filer": 92,
     "Submission Failed": 90,
+    "EFM Exception": 88,
+    "Unexpected Error": 86,
+    "Denied": 85,
+    "Error": 84,
     "Under Review": 70,
+    "Submitting": 68,
     "Submitted": 65,
+    "Submitted Service": 62,
     "Reviewed": 55,
     "Accepted": 50,
+    "Manually Accepted": 49,
     "Receipted": 48,
+    "Granted": 47,
     "Served": 45,
+    "Deferred": 42,
+    "Moot": 40,
     "Cancelled": 30,
+    "Other": 20,
     "Draft": 10,
+    "Unknown": 5,
+}
+
+# Verified from live Tyler OfsEfsp frontend FilingStatus enum (-1..22)
+_INT_STATUS_MAP: dict[int, str] = {
+    -1: "Unknown",
+    0: "Draft",
+    1: "Submitted",
+    2: "Accepted",
+    3: "Rejected",
+    4: "Submission Failed",
+    5: "Manually Accepted",
+    6: "Cancelled",
+    7: "Deferred",
+    8: "EFM Exception",
+    9: "Unexpected Error",
+    10: "Submitting",
+    11: "Reviewed",
+    12: "Served",
+    13: "Under Review",
+    14: "Receipted",
+    15: "Granted",
+    16: "Moot",
+    17: "Denied",
+    18: "Returned To Filer",
+    19: "Error",
+    20: "Other",
+    21: "Submitted Service",
+    22: "Returned For Correction",
 }
 
 _FILING_TYPE_MAP: dict[str, str] = {
@@ -45,39 +86,68 @@ _FILING_TYPE_MAP: dict[str, str] = {
 }
 
 
-def normalize_filing_type(raw: str | None) -> str:
-    val = (raw or "").strip()
+def normalize_filing_type(raw: Any) -> str:
+    if raw is None or isinstance(raw, bool):
+        return ""
+    val = str(raw).strip()
     if not val:
         return ""
     return _FILING_TYPE_MAP.get(val.lower().replace("_", " ").replace("-", " "), val)
 
 
-def normalize_status(raw: str | None) -> str:
-    val = (raw or "").strip()
+def normalize_status(raw: Any) -> str:
+    if raw is None or isinstance(raw, bool):
+        return ""
+    if isinstance(raw, int):
+        return _INT_STATUS_MAP.get(raw, f"Status {raw}")
+    val = str(raw).strip()
     if not val:
         return ""
+    if val.lstrip("-").isdigit():
+        num = int(val)
+        return _INT_STATUS_MAP.get(num, f"Status {num}")
     low = val.lower()
     mapping = {
+        "unknown": "Unknown",
+        "draft": "Draft",
         "submitted": "Submitted",
+        "submitting": "Submitting",
+        "submitted service": "Submitted Service",
+        "submittedservice": "Submitted Service",
         "under review": "Under Review",
         "underreview": "Under Review",
         "reviewed": "Reviewed",
         "accepted": "Accepted",
+        "manually accepted": "Manually Accepted",
+        "manuallyaccepted": "Manually Accepted",
         "receipted": "Receipted",
         "served": "Served",
+        "deferred": "Deferred",
+        "granted": "Granted",
+        "moot": "Moot",
+        "denied": "Denied",
         "rejected": "Rejected",
         "returned for correction": "Returned For Correction",
         "returnedforcorrection": "Returned For Correction",
+        "returned to filer": "Returned To Filer",
+        "returnedtofiler": "Returned To Filer",
         "cancelled": "Cancelled",
         "canceled": "Cancelled",
         "submission failed": "Submission Failed",
         "submissionfailed": "Submission Failed",
-        "draft": "Draft",
+        "efm exception": "EFM Exception",
+        "efmexception": "EFM Exception",
+        "unexpected error": "Unexpected Error",
+        "unexpectederror": "Unexpected Error",
+        "error": "Error",
+        "other": "Other",
+        "not handled": "Other",
+        "nothandled": "Other",
     }
     return mapping.get(low, val)
 
 
-def aggregate_envelope_status(filings: list[dict[str, Any]], fallback: str = "") -> str:
+def aggregate_envelope_status(filings: list[dict[str, Any]], fallback: Any = "", *, default: str = "Submitted") -> str:
     """Derive the highest-signal status across all filings inside a Tyler Tech envelope."""
     best = normalize_status(fallback)
     best_prio = _STATUS_PRIORITY.get(best, 0)
@@ -87,7 +157,7 @@ def aggregate_envelope_status(filings: list[dict[str, Any]], fallback: str = "")
         if prio > best_prio:
             best = st
             best_prio = prio
-    return best or "Submitted"
+    return best or default
 
 
 def _str(val: Any) -> str:
@@ -110,8 +180,10 @@ def _float_or_none(val: Any) -> float | None:
 
 def parse_filing_row(raw: dict[str, Any]) -> dict[str, Any]:
     """Normalize a single filing inside a Tyler envelope (history, draft, or details)."""
-    status = normalize_status(raw.get("status") or raw.get("filingStatus"))
-    ftype = normalize_filing_type(raw.get("type") or raw.get("filingType"))
+    raw_status = raw.get("status") if raw.get("status") is not None else raw.get("filingStatus")
+    status = normalize_status(raw_status)
+    raw_type = raw.get("type") if raw.get("type") is not None else raw.get("filingType")
+    ftype = normalize_filing_type(raw_type)
     docs: list[dict[str, Any]] = []
     for key_name, default_cat in (
         ("leadDocument", "lead"),
@@ -126,7 +198,7 @@ def parse_filing_row(raw: dict[str, Any]) -> dict[str, Any]:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            doc_id = _str(
+            base_id = _str(
                 item.get("documentId")
                 or item.get("efmDocumentId")
                 or item.get("id")
@@ -137,15 +209,57 @@ def parse_filing_row(raw: dict[str, Any]) -> dict[str, Any]:
             title = _str(
                 item.get("description")
                 or item.get("documentDescription")
+                or item.get("filingComponentCodeDescription")
                 or item.get("title")
-                or item.get("fileName")
                 or item.get("originalFileName")
+                or item.get("originalFilename")
+                or item.get("fileName")
                 or default_cat
             )
-            filename = _str(item.get("fileName") or item.get("originalFileName") or f"{title}.pdf")
+            filename = _str(
+                item.get("originalFileName")
+                or item.get("originalFilename")
+                or item.get("fileName")
+                or f"{title}.pdf"
+            )
+            transmitted_hash = _str(item.get("transmittedHash"))
+            original_hash = _str(item.get("originalHash") or item.get("hash"))
+            is_expired = bool(item.get("isExpired", False))
+
+            # Live Tyler OfsEfsp details documents[] carry `transmittedHash` (file-stamped)
+            # and `originalHash` (original submitted copy) downloaded via POST /api/document/download.
+            if transmitted_hash or original_hash:
+                if transmitted_hash and not is_expired:
+                    docs.append(
+                        {
+                            "doc_id": f"{base_id or transmitted_hash[:16]}:stamped",
+                            "category": "file_stamped",
+                            "title": title,
+                            "filename": filename,
+                            "is_stamped": True,
+                            "download_payload": transmitted_hash,
+                            "security_description": _str(item.get("securityCodeDescription")),
+                            "page_count": item.get("pageCount"),
+                        }
+                    )
+                if original_hash and not is_expired:
+                    docs.append(
+                        {
+                            "doc_id": f"{base_id or original_hash[:16]}:original",
+                            "category": "original",
+                            "title": title,
+                            "filename": filename,
+                            "is_stamped": False,
+                            "download_payload": original_hash,
+                            "security_description": _str(item.get("securityCodeDescription")),
+                            "page_count": item.get("pageCount"),
+                        }
+                    )
+                continue
+
             docs.append(
                 {
-                    "doc_id": doc_id or filename,
+                    "doc_id": base_id or filename,
                     "category": default_cat,
                     "title": title,
                     "filename": filename,
@@ -155,17 +269,35 @@ def parse_filing_row(raw: dict[str, Any]) -> dict[str, Any]:
             )
 
     return {
-        "efm_filing_id": _str(raw.get("efmFilingId") or raw.get("filingId") or raw.get("id")),
+        "efm_filing_id": _str(raw.get("efmFilingId") or raw.get("efmKey") or raw.get("filingId") or raw.get("id")),
         "filing_key": _str(raw.get("filingKey") or ""),
         "status": status,
         "filing_code": _str(raw.get("code") or raw.get("filingCode")),
         "filing_code_description": _str(raw.get("codeDescription") or raw.get("filingCodeDescription")),
         "filing_type": ftype,
         "description": _str(raw.get("description") or raw.get("filingDescription")),
-        "client_ref": _str(raw.get("reference") or raw.get("clientReferenceNumber") or raw.get("referenceNumber")),
-        "submitted_date": _str(raw.get("submittedDate") or raw.get("submissionDate")),
-        "review_date": _str(raw.get("reviewDate") or raw.get("reviewedDate")),
-        "comments_to_court": _str(raw.get("commentsToCourt") or raw.get("filingComments") or raw.get("comment")),
+        "client_ref": _str(
+            raw.get("reference")
+            or raw.get("filerReferenceNumber")
+            or raw.get("clientReferenceNumber")
+            or raw.get("referenceNumber")
+        ),
+        "submitted_date": _str(
+            raw.get("submittedDate")
+            or raw.get("submissionDate")
+            or raw.get("timestampFilingSubmitted")
+        ),
+        "review_date": _str(
+            raw.get("reviewDate")
+            or raw.get("reviewedDate")
+            or raw.get("timestampReviewFilingComplete")
+        ),
+        "comments_to_court": _str(
+            raw.get("commentsToCourt")
+            or raw.get("filerComments")
+            or raw.get("filingComments")
+            or raw.get("comment")
+        ),
         "reviewer_comments": _str(
             raw.get("reviewerComments")
             or raw.get("reviewComments")
@@ -184,14 +316,14 @@ def parse_filing_row(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_history_envelope(raw: dict[str, Any], *, portal_code: str = "") -> dict[str, Any]:
+def parse_history_envelope(raw: dict[str, Any], *, portal_code: str = "", default_status: str = "Submitted") -> dict[str, Any]:
     """Normalize one envelope card from `POST /api/filinghistory/filing/history` or `/drafts`."""
     filings_raw = raw.get("filings") if isinstance(raw.get("filings"), list) else []
     filings = [parse_filing_row(f) for f in filings_raw if isinstance(f, dict)]
     envelope_id = _str(raw.get("efmEnvelopeId") or raw.get("envelopeId"))
     envelope_key = _str(raw.get("envelopeKey"))
-    fallback_status = _str(raw.get("envelopeStatus") or raw.get("status"))
-    status = aggregate_envelope_status(filings, fallback=fallback_status)
+    raw_fallback = raw.get("envelopeStatus") if raw.get("envelopeStatus") is not None else raw.get("status")
+    status = aggregate_envelope_status(filings, fallback=raw_fallback, default=default_status)
 
     reject_comments = [f["reviewer_comments"] for f in filings if f.get("reviewer_comments")]
     submission_err = _str(raw.get("submissionErrorMessage"))
@@ -236,7 +368,7 @@ def parse_history_envelope(raw: dict[str, Any], *, portal_code: str = "") -> dic
     }
 
 
-def parse_history_response(payload: dict[str, Any] | list[Any], *, portal_code: str = "") -> dict[str, Any]:
+def parse_history_response(payload: dict[str, Any] | list[Any], *, portal_code: str = "", default_status: str = "Submitted") -> dict[str, Any]:
     """Parse `POST /api/filinghistory/filing/history` or `/drafts` response."""
     if isinstance(payload, list):
         rows = payload
@@ -247,7 +379,7 @@ def parse_history_response(payload: dict[str, Any] | list[Any], *, portal_code: 
     else:
         rows = []
         total = 0
-    envelopes = [parse_history_envelope(r, portal_code=portal_code) for r in rows if isinstance(r, dict)]
+    envelopes = [parse_history_envelope(r, portal_code=portal_code, default_status=default_status) for r in rows if isinstance(r, dict)]
     return {
         "total_rows": total,
         "count": len(envelopes),
@@ -329,13 +461,33 @@ def parse_envelope_details(
 
     envelope_id = _str(env.get("efmEnvelopeId") or env.get("envelopeId"))
     envelope_key = _str(env.get("envelopeKey"))
-    status = aggregate_envelope_status(filings, fallback=_str(env.get("envelopeStatus")))
+    raw_env_status = env.get("envelopeStatus") if env.get("envelopeStatus") is not None else env.get("status")
+    status = aggregate_envelope_status(filings, fallback=raw_env_status)
     reject_reason = _str(env.get("rejectReason"))
     if not reject_reason:
         reject_reason = " | ".join(f["reviewer_comments"] for f in filings if f.get("reviewer_comments"))
 
     fees_obj = payload.get("fees") if isinstance(payload.get("fees"), dict) else {}
-    fees_total = _float_or_none(env.get("feesTotal") if env.get("feesTotal") is not None else fees_obj.get("grandTotal"))
+    raw_fees_total = (
+        payload.get("grandTotal")
+        if payload.get("grandTotal") is not None
+        else (
+            payload.get("feesTotal")
+            if payload.get("feesTotal") is not None
+            else (env.get("feesTotal") if env.get("feesTotal") is not None else fees_obj.get("grandTotal"))
+        )
+    )
+    fees_total = _float_or_none(raw_fees_total)
+    waiver_selected = bool(
+        payload.get("isFullyWaived")
+        or env.get("waiver")
+        or fees_obj.get("waiverSelected", False)
+    )
+    order_id = _str(payload.get("orderId") or fees_obj.get("orderId"))
+    transaction_id = _str(payload.get("transactionId") or fees_obj.get("transactionId"))
+    transaction_response = _str(payload.get("transactionResponse") or fees_obj.get("transactionResponse"))
+    service_fees = _float_or_none(payload.get("serviceFees") if payload.get("serviceFees") is not None else fees_obj.get("serviceFees"))
+    payment_account_name = _str(env.get("paymentAccountName") or fees_obj.get("paymentAccountName") or fees_obj.get("paymentAccount"))
 
     return {
         "envelope_id": envelope_id or envelope_key,
@@ -366,10 +518,10 @@ def parse_envelope_details(
         "attorney_key": _str(env.get("attorneyEfmKey")),
         "filer_type": _str(env.get("filerType")),
         "fees_total": fees_total,
-        "waiver_selected": bool(fees_obj.get("waiverSelected", False)),
-        "order_id": _str(fees_obj.get("orderId")),
-        "transaction_id": _str(fees_obj.get("transactionId")),
-        "transaction_response": _str(fees_obj.get("transactionResponse")),
+        "waiver_selected": waiver_selected,
+        "order_id": order_id,
+        "transaction_id": transaction_id,
+        "transaction_response": transaction_response,
         "copied_from_envelope_id": _str(env.get("copiedFromEfmEnvelopeId") or env.get("copiedFromEnvelopeId")),
         "upcoming_hearing_date": _str(env.get("upcomingHearingDate")),
         "is_copy_enabled": bool(payload.get("isCopyEnabled", env.get("isCopyEnabled", False))),
@@ -378,14 +530,14 @@ def parse_envelope_details(
         "service_recipients": service_recipients,
         "fee_summary": {
             "fees_total": fees_total,
-            "service_fees": _float_or_none(fees_obj.get("serviceFees")),
+            "service_fees": service_fees,
             "filing_fees": _float_or_none(fees_obj.get("filingFees")),
-            "grand_total": _float_or_none(fees_obj.get("grandTotal")) or fees_total,
-            "waiver_selected": bool(fees_obj.get("waiverSelected", False)),
-            "payment_account_name": _str(fees_obj.get("paymentAccountName") or fees_obj.get("paymentAccount")),
-            "order_id": _str(fees_obj.get("orderId")),
-            "transaction_id": _str(fees_obj.get("transactionId")),
-            "transaction_response": _str(fees_obj.get("transactionResponse")),
+            "grand_total": _float_or_none(payload.get("grandTotal") or fees_obj.get("grandTotal")) or fees_total,
+            "waiver_selected": waiver_selected,
+            "payment_account_name": payment_account_name,
+            "order_id": order_id,
+            "transaction_id": transaction_id,
+            "transaction_response": transaction_response,
         },
         "raw": payload,
     }

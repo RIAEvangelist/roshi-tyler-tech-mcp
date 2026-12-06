@@ -82,8 +82,8 @@ def test_parsers_live_ofsefsp_schemas() -> None:
             {
                 "efmEnvelopeId": "88123456",
                 "envelopeKey": "11111111-1111-1111-1111-111111111111",
-                "location": "monterey:monterey",
-                "locationDescription": "Monterey Superior Court",
+                "location": "samplecounty:main",
+                "locationDescription": "Sample County Superior Court",
                 "caseCategory": "210",
                 "caseCategoryDescription": "Family Law",
                 "caseType": "2101",
@@ -126,7 +126,7 @@ def test_parsers_live_ofsefsp_schemas() -> None:
             "envelope": {
                 "efmEnvelopeId": "88123456",
                 "envelopeKey": "11111111-1111-1111-1111-111111111111",
-                "location": "monterey:monterey",
+                "location": "samplecounty:main",
                 "caseNumber": "26FL000123",
                 "name": "In Re Marriage of Example",
                 "feesTotal": 60.0,
@@ -157,11 +157,11 @@ def test_parsers_live_ofsefsp_schemas() -> None:
     payments = parse_payment_accounts([{"identifier": "p-1", "name": "Fee Waiver", "type": "Waiver", "waiverType": "FW-001", "isActive": True}])
     assert payments[0]["is_waiver"] is True
 
-    templates = parse_templates({"data": [{"templateId": "t-1", "name": "Monterey Family RFO", "isFavorite": True}]})
+    templates = parse_templates({"data": [{"templateId": "t-1", "name": "Sample Family RFO", "isFavorite": True}]})
     assert templates[0]["is_favorite"] is True
 
     rules = parse_location_extended_config(
-        {"courtIdentifier": "monterey:monterey", "allowRedaction": True, "partialWaiverAvailableWaiverPercentages": [50, 100]},
+        {"courtIdentifier": "samplecounty:main", "allowRedaction": True, "partialWaiverAvailableWaiverPercentages": [50, 100]},
         {"data": {"maximumAllowedAttachmentSize": 26214400, "maximumAllowedMessageSize": 36700160, "version": "2025.4.1"}},
     )
     assert rules["max_attachment_bytes"] == 26214400
@@ -179,8 +179,8 @@ def test_vault_upsert_fts_and_export(tmp_path: Path) -> None:
             "portal_code": "california",
             "case_number": "26FL000123",
             "case_style": "In Re Marriage of Example",
-            "location": "monterey:monterey",
-            "location_description": "Monterey Superior Court",
+            "location": "samplecounty:main",
+            "location_description": "Sample County Superior Court",
             "status": "Submitted",
             "fees_total": 60.0,
             "filings": [{"efm_filing_id": "f1", "filing_code": "FL-300", "description": "Request for Order", "status": "Submitted"}],
@@ -237,7 +237,7 @@ def test_policy_lock_and_wizard_dry_run(tmp_path: Path) -> None:
     wiz = TylerEnvelopeWizard(store=store, policy_store=pstore, vault_dir=tmp_path / "vault")
     res = wiz.create_filing_envelope(
         account="ca-main",
-        court_location="monterey:monterey",
+        court_location="samplecounty:main",
         case_number="26FL000123",
         filing_code="FL-300",
         lead_document_path=str(pdf),
@@ -251,7 +251,7 @@ def test_policy_lock_and_wizard_dry_run(tmp_path: Path) -> None:
     with pytest.raises(PolicyViolationError):
         wiz.create_filing_envelope(
             account="ca-main",
-            court_location="monterey:monterey",
+            court_location="samplecounty:main",
             case_number="SEALED-001",
             lead_document_path=str(pdf),
         )
@@ -260,7 +260,7 @@ def test_policy_lock_and_wizard_dry_run(tmp_path: Path) -> None:
     with pytest.raises(PolicyViolationError):
         wiz.create_filing_envelope(
             account="ca-main",
-            court_location="monterey:monterey",
+            court_location="samplecounty:main",
             case_number="26FL000123",
             lead_document_path=str(pdf),
             mode="submit",
@@ -271,7 +271,7 @@ def test_policy_lock_and_wizard_dry_run(tmp_path: Path) -> None:
 
 def test_watch_rules_and_dashboard_http(tmp_path: Path) -> None:
     rules = WatchRuleStore(tmp_path / "cfg")
-    r = rules.add_rule(name="Monterey Rejections", portal_filter="california", case_number_filter="26FL")
+    r = rules.add_rule(name="Sample Rejections", portal_filter="california", case_number_filter="26FL")
     assert len(rules.list_rules()) == 1
     assert r.matches_envelope({"portal_code": "california", "case_number": "26FL000123"}, "ca-main") is True
 
@@ -329,7 +329,7 @@ def test_tyler_filing_nuances_labeling_and_waivers(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="ERROR 502"):
         wiz.create_filing_envelope(
             account="ca-main",
-            court_location="monterey:monterey",
+            court_location="samplecounty:main",
             case_number="26FL000123",
             lead_document_path=str(motion),
             use_fee_waiver=True,
@@ -339,7 +339,7 @@ def test_tyler_filing_nuances_labeling_and_waivers(tmp_path: Path) -> None:
     # 2. Multi-filing envelope with concurrent FW-001 (Confidential) + FW-003 + Motion + existing waiver comment
     res = wiz.create_filing_envelope(
         account="ca-main",
-        court_location="monterey:monterey",
+        court_location="samplecounty:main",
         case_number="26FL000123",
         filings=[
             {
@@ -380,7 +380,7 @@ def test_tyler_filing_nuances_labeling_and_waivers(tmp_path: Path) -> None:
     # 3. Bundling FW-001 as an attachment instead of separate filing triggers explicit preflight warning
     res_warn = wiz.create_filing_envelope(
         account="ca-main",
-        court_location="monterey:monterey",
+        court_location="samplecounty:main",
         case_number="26FL000123",
         lead_document_path=str(motion),
         attachment_paths=[str(fw001)],
@@ -486,3 +486,117 @@ def test_live_browser_autospawn_and_loopback_guards(monkeypatch: pytest.MonkeyPa
             assert excinfo.value.code == 403
     finally:
         srv.stop()
+
+
+def test_integer_filing_status_enums_and_async_connect_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import time
+    from tyler_tech_mcp.parsers import normalize_status
+
+    # Verify Tyler OfsEfsp live integer status enum mapping (including falsy 0 = Draft)
+    assert normalize_status(0) == "Draft"
+    assert normalize_status(1) == "Submitted"
+    assert normalize_status(2) == "Accepted"
+    assert normalize_status(3) == "Rejected"
+    assert normalize_status(4) == "Submission Failed"
+    assert normalize_status(12) == "Served"
+    assert normalize_status(13) == "Under Review"
+    assert normalize_status(22) == "Returned For Correction"
+
+    raw_int_hist = {
+        "totalRowsInQuery": 2,
+        "data": [
+            {"efmEnvelopeId": "1001", "filings": [{"efmFilingId": "f1", "status": 2, "type": "EFileAndServe"}]},
+            {"efmEnvelopeId": "1002", "filings": [{"efmFilingId": "f2", "status": 3, "type": "EFile"}]},
+        ],
+    }
+    parsed = parse_history_response(raw_int_hist, portal_code="california")
+    assert [e["status"] for e in parsed["envelopes"]] == ["Accepted", "Rejected"]
+    assert parsed["envelopes"][1]["is_urgent"] is True
+
+    draft_empty = parse_history_response({"totalRowsInQuery": 1, "data": [{"efmEnvelopeId": "d1", "filings": []}]}, default_status="Draft")
+    assert draft_empty["envelopes"][0]["status"] == "Draft"
+
+    # Verify async connect job + live connect_state inside /api/v1/summary & /api/v1/accounts/connect/status
+    store = AccountStore(config_dir=tmp_path / "cfg")
+    vault = DocketVault(vault_dir=tmp_path / "vault")
+
+    def _fake_login(alias: str, **kwargs: object) -> dict[str, object]:
+        time.sleep(0.15)
+        return {"authenticated": True, "alias": alias, "account": {"alias": alias, "email": "user@example.com"}}
+
+    monkeypatch.setattr(store, "login_via_browser", _fake_login)
+    srv = DashboardServer(host="127.0.0.1", port=0, store=store, vault=vault)
+    srv.start(background=True)
+    try:
+        actual_port = srv._httpd.server_address[1]  # type: ignore[union-attr]
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{actual_port}/api/v1/accounts/connect",
+            data=json.dumps({"account": "default", "portal": "california", "async": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with opener.open(req, timeout=2) as resp:
+            start_data = json.loads(resp.read().decode("utf-8"))
+            assert start_data["running"] is True
+            assert start_data["alias"] == "default"
+
+        with opener.open(f"http://127.0.0.1:{actual_port}/api/v1/summary", timeout=2) as resp:
+            summary = json.loads(resp.read().decode("utf-8"))
+            assert "connect_state" in summary
+            assert summary["connect_state"]["alias"] == "default"
+
+        for _ in range(20):
+            with opener.open(f"http://127.0.0.1:{actual_port}/api/v1/accounts/connect/status", timeout=2) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+                if not st["running"]:
+                    assert st["status"] == "done"
+                    assert st["result"]["authenticated"] is True
+                    break
+            time.sleep(0.05)
+        else:
+            pytest.fail("Async connect job did not finish in time")
+
+        with opener.open(f"http://127.0.0.1:{actual_port}/api/v1/sync/status", timeout=2) as resp:
+            sync_st = json.loads(resp.read().decode("utf-8"))
+            assert sync_st["running"] is False
+            assert "envelopes_synced" in sync_st
+    finally:
+        srv.stop()
+
+    # Verify live Tyler transmittedHash / originalHash document extraction + top-level feesTotal
+    live_det = parse_envelope_details(
+        {
+            "feesTotal": 3.5,
+            "isFullyWaived": False,
+            "envelope": {
+                "efmEnvelopeId": "22130359",
+                "envelopeKey": "00000000-0000-0000-0000-000000000000",
+                "filings": [
+                    {
+                        "filingId": 101,
+                        "filingStatus": 2,
+                        "code": "FL-300",
+                        "type": "EFileAndServe",
+                        "reviewComments": "Accepted as filed",
+                        "documents": [
+                            {
+                                "documentId": 5001,
+                                "originalFileName": "Motion.pdf",
+                                "description": "Request for Order",
+                                "transmittedHash": "hash-stamped-abc",
+                                "originalHash": "hash-orig-xyz",
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+        portal_code="california",
+    )
+    assert live_det["status"] == "Accepted"
+    assert live_det["fees_total"] == 3.5
+    docs = live_det["filings"][0]["documents"]
+    assert len(docs) == 2
+    assert docs[0]["is_stamped"] is True and docs[0]["download_payload"] == "hash-stamped-abc"
+    assert docs[1]["is_stamped"] is False and docs[1]["download_payload"] == "hash-orig-xyz"

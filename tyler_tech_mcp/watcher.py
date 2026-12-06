@@ -169,6 +169,7 @@ def sync_and_evaluate_watches(
     download_conformed_docs: bool = True,
     download_originals: bool = False,
     sync_extras: bool = True,
+    progress_cb: Any = None,
 ) -> dict[str, Any]:
     """Incremental docket sync + SHA-256 conformed-copy archival + watch rule alerting."""
     alias = account or store.get_default_alias()
@@ -178,16 +179,43 @@ def sync_and_evaluate_watches(
     rules = rule_store.list_rules()
 
     synced_count = 0
+    total_envelopes_hint = 0
     details_fetched = 0
     docs_downloaded = 0
+    docs_skipped_existing = 0
     events: list[dict[str, Any]] = []
     alerts_sent: list[dict[str, Any]] = []
     extras_summary: dict[str, int] = {}
 
+    def _emit(phase: str, stage: str) -> None:
+        if callable(progress_cb):
+            try:
+                progress_cb(
+                    {
+                        "phase": phase,
+                        "stage": stage,
+                        "account": prof.alias,
+                        "portal": prof.portal_code,
+                        "envelopes_total": total_envelopes_hint,
+                        "envelopes_synced": synced_count,
+                        "details_fetched": details_fetched,
+                        "documents_downloaded": docs_downloaded,
+                        "documents_cached": docs_skipped_existing,
+                        "extras_synced": dict(extras_summary),
+                    }
+                )
+            except Exception:
+                pass
+
+    _emit("history", f"Connecting to {prof.portal_name or prof.portal_code} & fetching filing history...")
+
     with TylerTechClient(store=store, alias=prof.alias) as client:
         for page_num in range(1, max(1, int(max_pages)) + 1):
+            _emit("history", f"Fetching case & filing history (page {page_num} of up to {max_pages})...")
             hist = client.get_filing_history(page=page_num, page_size=page_size)
             envelopes = hist.get("envelopes") or []
+            if hist.get("total_rows") and not total_envelopes_hint:
+                total_envelopes_hint = min(int(hist["total_rows"]), max_pages * page_size)
             if not envelopes:
                 break
 
@@ -199,12 +227,20 @@ def sync_and_evaluate_watches(
 
                 full_env = env
                 if fetch_details and eid:
+                    _emit(
+                        "details",
+                        f"Syncing envelope {synced_count + 1}/{total_envelopes_hint or '?'} (#{eid}) — fetching clerk comments, fees & document list...",
+                    )
                     try:
                         det = client.get_envelope_details(eid, envelope_key=str(env.get("envelope_key") or ""))
                         # Preserve history card metadata where details omits descriptions
                         for k in ("location_description", "case_category_description", "case_type_description", "submission_date", "is_copy_enabled"):
                             if not det.get(k) and env.get(k):
                                 det[k] = env[k]
+                        # Preserve history status if details had no filings
+                        if not det.get("filings") and env.get("filings"):
+                            det["filings"] = env["filings"]
+                            det["status"] = env["status"]
                         full_env = det
                         details_fetched += 1
                     except Exception:
@@ -213,8 +249,10 @@ def sync_and_evaluate_watches(
                 diff = vault.upsert_envelope(full_env, account_alias=prof.alias)
                 synced_count += 1
 
-                # Download file-stamped conformed copies (& optional originals)
+                # Download file-stamped conformed copies (& optional originals), skipping already vaulted docs
                 if download_conformed_docs or download_originals:
+                    existing_env = vault.get_envelope(eid) or {}
+                    existing_doc_ids = {str(d.get("doc_id") or "") for d in (existing_env.get("documents") or []) if d.get("local_path")}
                     for f in full_env.get("filings") or []:
                         for doc in f.get("documents") or []:
                             is_stamped = bool(doc.get("is_stamped"))
@@ -222,8 +260,16 @@ def sync_and_evaluate_watches(
                                 continue
                             if not is_stamped and not download_originals:
                                 continue
+                            did = str(doc.get("doc_id") or doc.get("filename") or "")
+                            if did and did in existing_doc_ids:
+                                docs_skipped_existing += 1
+                                continue
                             cat = "file_stamped" if is_stamped else "original"
                             dest = vault.envelope_storage_dir(cn, eid, subdir=cat)
+                            _emit(
+                                "documents",
+                                f"Downloading file-stamped court PDF for envelope #{eid} ({docs_downloaded + 1} downloaded, {synced_count}/{total_envelopes_hint or '?'} envelopes)...",
+                            )
                             try:
                                 dl = client.download_document(
                                     doc.get("download_payload") or {"documentId": doc.get("doc_id")},
@@ -232,7 +278,7 @@ def sync_and_evaluate_watches(
                                 )
                                 vault.record_document(
                                     envelope_id=eid,
-                                    doc_id=str(doc.get("doc_id") or dl["filename"]),
+                                    doc_id=did or dl["filename"],
                                     category=cat,
                                     title=str(doc.get("title") or f.get("description") or ""),
                                     filename=dl["filename"],
@@ -244,6 +290,7 @@ def sync_and_evaluate_watches(
                                     downloaded_at=dl["downloaded_at"],
                                 )
                                 docs_downloaded += 1
+                                existing_doc_ids.add(did or dl["filename"])
                             except Exception:
                                 pass
 
@@ -299,6 +346,7 @@ def sync_and_evaluate_watches(
 
         # Sync Tyler-native extras (Drafts, Service Contacts, Templates, Bookmarks, Payment/Waiver Accounts)
         if sync_extras:
+            _emit("extras", "Syncing drafts, payment/waiver accounts, templates & service contacts...")
             for key, fn, upserter in (
                 ("drafts", lambda: client.get_drafts(page=1, page_size=50).get("envelopes", []), vault.upsert_drafts),
                 ("service_contacts", lambda: client.get_service_contacts(), vault.upsert_service_contacts),
@@ -312,12 +360,18 @@ def sync_and_evaluate_watches(
                 except Exception:
                     extras_summary[key] = 0
 
+    _emit(
+        "done",
+        f"Sync complete — {synced_count} envelopes, {docs_downloaded} new PDFs ({docs_skipped_existing} already vaulted), {extras_summary.get('drafts', 0)} drafts.",
+    )
+
     return {
         "account": prof.alias,
         "portal": prof.portal_code,
         "envelopes_synced": synced_count,
         "details_fetched": details_fetched,
         "documents_downloaded": docs_downloaded,
+        "documents_cached": docs_skipped_existing,
         "events": events,
         "alerts_sent": alerts_sent,
         "extras_synced": extras_summary,

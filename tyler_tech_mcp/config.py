@@ -339,16 +339,25 @@ URGENT_STATUSES = frozenset(
     {
         "Rejected",
         "Returned For Correction",
+        "Returned To Filer",
         "Submission Failed",
+        "EFM Exception",
+        "Unexpected Error",
+        "Denied",
+        "Error",
     }
 )
 
 COMPLETED_STATUSES = frozenset(
     {
         "Accepted",
+        "Manually Accepted",
         "Receipted",
         "Served",
         "Reviewed",
+        "Deferred",
+        "Granted",
+        "Moot",
     }
 )
 

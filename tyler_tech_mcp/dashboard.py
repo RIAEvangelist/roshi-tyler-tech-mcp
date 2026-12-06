@@ -173,35 +173,51 @@ DASHBOARD_HTML = """<!doctype html>
     /* Zen Mokugyo & Mallet Loader */
     .mokugyo-loader {
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      padding: 28px 16px; gap: 10px; text-align: center;
+      padding: 24px 16px; gap: 10px; text-align: center;
     }
-    .mokugyo-stage { position: relative; width: 112px; height: 86px; }
+    .mokugyo-stage {
+      position: relative; width: 136px; height: 112px;
+      display: flex; align-items: flex-end; justify-content: center;
+    }
     .mokugyo-body {
-      position: absolute; bottom: 0; left: 16px; width: 80px; height: 64px; object-fit: contain;
-      animation: mokuResonate 1.15s ease-in-out infinite;
+      width: 92px; height: auto; object-fit: contain;
+      transform-origin: center bottom; position: relative; z-index: 2;
+      animation: mokuResonate 1.35s ease-in-out infinite;
     }
     .mokugyo-mallet {
-      position: absolute; top: 0; right: 2px; width: 62px; height: 54px; object-fit: contain;
-      transform-origin: 82% 72%; animation: malletTap 1.15s ease-in-out infinite;
+      position: absolute; top: 8px; right: -2px; width: 74px; height: auto; object-fit: contain;
+      transform-origin: 85% 65%; z-index: 3;
+      animation: malletTap 1.35s ease-in-out infinite;
     }
     .mokugyo-ripple {
-      position: absolute; top: 14px; left: 32px; width: 48px; height: 48px; border-radius: 50%;
-      border: 2px solid rgba(212,168,83,0.55); animation: mokuRipple 1.15s ease-out infinite; pointer-events: none;
+      position: absolute; top: 34px; left: 50%; width: 54px; height: 22px; margin-left: -27px;
+      border-radius: 50%; border: 2px solid var(--gold); opacity: 0; pointer-events: none; z-index: 1;
+      animation: mokuRipple 1.35s ease-out infinite;
     }
+    .mokugyo-ripple.r2 { border-color: var(--cyan); animation-delay: 0.14s; }
     @keyframes malletTap {
-      0%, 100% { transform: rotate(-18deg); }
-      45% { transform: rotate(12deg); }
-      55% { transform: rotate(-14deg); }
+      0%, 100% { transform: rotate(22deg); }
+      44% { transform: rotate(-14deg); }
+      56% { transform: rotate(10deg); }
     }
     @keyframes mokuResonate {
-      0%, 42%, 100% { transform: scale(1); }
-      48% { transform: scale(1.04, 0.96); }
-      60% { transform: scale(0.99, 1.02); }
+      0%, 40%, 100% { transform: scale(1); }
+      48% { transform: scale(1.045, 0.96); }
+      62% { transform: scale(0.99, 1.015); }
     }
     @keyframes mokuRipple {
-      0%, 42% { opacity: 0; transform: scale(0.4); }
-      50% { opacity: 0.85; border-color: rgba(56,189,248,0.75); }
-      100% { opacity: 0; transform: scale(1.9); border-color: rgba(212,168,83,0); }
+      0%, 42% { opacity: 0; transform: scale(0.5); }
+      48% { opacity: 0.85; }
+      100% { opacity: 0; transform: scale(2.1); }
+    }
+    .progress-track {
+      width: 100%; max-width: 520px; height: 8px; border-radius: 999px;
+      background: rgba(148,163,184,0.16); overflow: hidden; margin-top: 4px;
+    }
+    .progress-fill {
+      height: 100%; border-radius: 999px; width: 0%;
+      background: linear-gradient(90deg, var(--gold), var(--cyan));
+      transition: width 0.35s ease;
     }
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(3,8,18,0.78); display: flex;
@@ -245,12 +261,18 @@ DASHBOARD_HTML = """<!doctype html>
       <div class="mokugyo-loader">
         <div class="mokugyo-stage">
           <div class="mokugyo-ripple"></div>
+          <div class="mokugyo-ripple r2"></div>
           <img class="mokugyo-body" src="/assets/mokugyo.png" alt="Mokugyo" />
           <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="Mallet" />
         </div>
         <div id="loaderText" style="color:var(--gold);font-weight:600;">Syncing Tyler Tech docket...</div>
+        <div id="loaderProgressWrap" class="hidden" style="width:100%;display:flex;flex-direction:column;align-items:center;gap:8px;">
+          <div class="progress-track"><div id="loaderProgressBar" class="progress-fill"></div></div>
+          <div id="loaderStats" class="row" style="justify-content:center;margin:0;"></div>
+        </div>
       </div>
     </div>
+    <div id="syncFeedback" class="hidden" style="margin-bottom:14px;"></div>
 
     <section class="stats-grid" id="statsGrid"></section>
 
@@ -405,18 +427,48 @@ DASHBOARD_HTML = """<!doctype html>
       document.getElementById('installAppBtn').classList.remove('hidden');
     });
 
-    function showLoader(msg) {
+    function showLoader(msg, progressObj) {
       document.getElementById('loaderText').textContent = msg || 'Working...';
+      const wrap = document.getElementById('loaderProgressWrap');
+      if (progressObj) {
+        wrap.classList.remove('hidden');
+        const tot = Number(progressObj.envelopes_total || 0);
+        const cur = Number(progressObj.envelopes_synced || 0);
+        const pct = tot > 0 ? Math.min(100, Math.round((cur / tot) * 100)) : (progressObj.phase === 'extras' ? 92 : 12);
+        document.getElementById('loaderProgressBar').style.width = pct + '%';
+        const phaseLabel = {
+          history: 'Step 1/4: Case History',
+          details: 'Step 2/4: Envelope Details & Clerk Comments',
+          documents: 'Step 3/4: Downloading File-Stamped PDFs',
+          extras: 'Step 4/4: Drafts, Payments & Templates',
+        }[progressObj.phase] || 'Syncing';
+        document.getElementById('loaderStats').innerHTML = [
+          `<span class="pill">${esc(phaseLabel)}</span>`,
+          `<span class="pill">Envelopes: ${esc(cur)}${tot ? ' / ' + esc(tot) : ''}</span>`,
+          `<span class="pill">Details: ${esc(progressObj.details_fetched || 0)}</span>`,
+          `<span class="pill ok">PDFs Downloaded: ${esc(progressObj.documents_downloaded || 0)}</span>`,
+          progressObj.documents_cached ? `<span class="pill">Already Vaulted: ${esc(progressObj.documents_cached)}</span>` : '',
+        ].join('');
+      } else {
+        wrap.classList.add('hidden');
+      }
       document.getElementById('globalLoader').classList.remove('hidden');
     }
     function hideLoader() {
       document.getElementById('globalLoader').classList.add('hidden');
+      document.getElementById('loaderProgressWrap').classList.add('hidden');
     }
+    let activeTab = 'docket';
     function switchTab(name) {
+      activeTab = name;
       document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
       ['docket','drafts','contacts','decisions','accounts'].forEach(t => {
         document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
       });
+      if (name === 'accounts') {
+        loadSummary().catch(() => {});
+        loadBrowsers().catch(() => {});
+      }
     }
     function esc(s) {
       return String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -430,7 +482,12 @@ DASHBOARD_HTML = """<!doctype html>
 
     async function api(path, opts) {
       const r = await fetch(path, opts);
-      return await r.json();
+      const txt = await r.text();
+      try {
+        return JSON.parse(txt);
+      } catch (e) {
+        return { ok: false, error: `HTTP ${r.status}: ${txt.slice(0, 180)}` };
+      }
     }
 
     async function loadSummary() {
@@ -465,10 +522,41 @@ DASHBOARD_HTML = """<!doctype html>
       badge.textContent = h.intranet_enabled ? 'INTRANET (LAN)' : 'LOCAL ONLY';
       badge.className = 'pill ' + (h.intranet_enabled ? 'warn' : 'ok');
 
-      document.getElementById('accountsList').innerHTML = (d.accounts || []).length
+      const cs = d.connect_state || {};
+      const acctRows = (d.accounts || []).slice();
+      const pendingAlias = cs.running ? (cs.alias || 'default') : '';
+      const hasPendingInList = pendingAlias && acctRows.some(a => a.alias === pendingAlias);
+      const renderedRows = acctRows.map(a => {
+        const isConnecting = cs.running && a.alias === pendingAlias;
+        const sessPill = isConnecting
+          ? '<span class="pill warn">Waiting for Sign-In…</span>'
+          : ((a.has_cookies && (a.user_id || a.email || a.has_jwt))
+            ? '<span class="pill ok">Verified Session</span>'
+            : '<span class="pill warn">Needs Sign-In</span>');
+        const userDetail = isConnecting
+          ? `<span style="color:var(--gold);">${esc(cs.stage || 'Waiting for Tyler Tech sign-in in your browser…')}</span>`
+          : `${esc(a.full_name || a.email || '—')}<br><span style="color:var(--muted);font-size:11px;">${esc(a.firm_name || '')}</span>`;
+        return `<tr><td><strong>${esc(a.alias)}</strong></td><td>${esc(a.portal_name || a.portal_code)}</td><td>${userDetail}</td><td>${sessPill}</td><td>${a.research_url ? `<a href="${esc(a.research_url)}" target="_blank">Open re:Search</a>` : '—'}</td><td><button class="danger" style="padding:4px 9px;font-size:11px;" onclick="removeAccount('${esc(a.alias)}')">Remove</button></td></tr>`;
+      });
+      if (cs.running && !hasPendingInList) {
+        renderedRows.unshift(
+          `<tr style="background:rgba(212,168,83,0.08);"><td><strong>${esc(pendingAlias)}</strong></td><td>${esc(cs.portal_name || cs.portal || 'california')}</td><td><span style="color:var(--gold);">${esc(cs.stage || 'Waiting for Tyler Tech sign-in in your browser…')}</span></td><td><span class="pill warn">Waiting for Sign-In…</span></td><td>—</td><td><span style="color:var(--muted);font-size:11px;">Connecting…</span></td></tr>`
+        );
+      }
+      document.getElementById('accountsList').innerHTML = renderedRows.length
         ? '<table><thead><tr><th>Alias</th><th>Portal</th><th>User / Firm</th><th>Session</th><th>re:Search</th><th>Actions</th></tr></thead><tbody>' +
-          d.accounts.map(a => `<tr><td><strong>${esc(a.alias)}</strong></td><td>${esc(a.portal_name || a.portal_code)}</td><td>${esc(a.full_name || a.email || '—')}<br><span style="color:var(--muted);font-size:11px;">${esc(a.firm_name || '')}</span></td><td>${(a.has_cookies && (a.user_id || a.email || a.has_jwt)) ? '<span class="pill ok">Verified Session</span>' : '<span class="pill warn">Needs Sign-In</span>'}</td><td>${a.research_url ? `<a href="${esc(a.research_url)}" target="_blank">Open re:Search</a>` : '—'}</td><td><button class="danger" style="padding:4px 9px;font-size:11px;" onclick="removeAccount('${esc(a.alias)}')">Remove</button></td></tr>`).join('') + '</tbody></table>'
+          renderedRows.join('') + '</tbody></table>'
         : '<p style="color:var(--muted);font-size:13px;">No Tyler Tech accounts connected yet. Select your browser &amp; state portal above and click <strong>Connect via Live Google Chrome</strong>.</p>';
+
+      if (cs.running && !connectPollTimer) {
+        showLoader(cs.stage || 'Waiting for Tyler Tech sign-in in your browser...');
+        connectPollTimer = setInterval(pollConnectJob, 1500);
+      }
+      const ss = d.sync_state || {};
+      if (ss.running && !syncPollTimer) {
+        showLoader(ss.stage || 'Syncing Tyler Tech docket...', ss);
+        syncPollTimer = setInterval(pollSyncJob, 1200);
+      }
 
       document.getElementById('hostingPanel').innerHTML = `
         <p style="font-size:13px;color:var(--muted);margin-top:0;">${esc((h.connect_instructions || {}).summary || '')}</p>
@@ -523,12 +611,62 @@ DASHBOARD_HTML = """<!doctype html>
       ).join('') || '<tr><td colspan="4" style="color:var(--muted);">No payment accounts synced.</td></tr>';
     }
 
-    async function triggerSync() {
-      showLoader('Syncing multi-state Tyler Tech envelopes, clerk comments, drafts & file-stamped copies...');
+    let syncPollTimer = null;
+    let syncPollTicks = 0;
+
+    function showSyncBanner(html) {
+      const el = document.getElementById('syncFeedback');
+      el.innerHTML = html;
+      el.classList.remove('hidden');
+    }
+
+    async function pollSyncJob() {
+      syncPollTicks += 1;
       try {
-        await api('/api/v1/sync', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        const st = await api('/api/v1/sync/status');
+        if (st.running) {
+          showLoader(st.stage || 'Syncing Tyler Tech docket...', st);
+          if (syncPollTicks % 2 === 0) {
+            await Promise.all([loadSummary(), loadDocket()]);
+          }
+          return;
+        }
+        if (syncPollTimer) { clearInterval(syncPollTimer); syncPollTimer = null; }
+        hideLoader();
+        const res = st.result || {};
+        if (st.status === 'error' || st.error || res.error) {
+          const msg = st.error || res.error || 'Unknown sync error';
+          showSyncBanner(`<div class="clerk-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;"><div><strong>Docket Sync Failed:</strong> ${esc(msg)}</div><button style="padding:4px 9px;font-size:11px;" onclick="document.getElementById('syncFeedback').classList.add('hidden')">Dismiss</button></div>`);
+        } else {
+          const ex = res.extras_synced || {};
+          showSyncBanner(`<div class="card" style="margin:0;padding:12px 14px;border-color:rgba(52,211,153,0.45);background:rgba(52,211,153,0.08);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"><div><strong style="color:var(--ok);">Docket Sync Complete:</strong> ${esc(res.envelopes_synced || 0)} envelopes (${esc(res.details_fetched || 0)} with clerk details) · ${esc(res.documents_downloaded || 0)} new file-stamped PDFs downloaded${res.documents_cached ? ' (' + esc(res.documents_cached) + ' already vaulted)' : ''} · ${esc(ex.drafts || 0)} drafts · ${esc(ex.payment_accounts || 0)} payment/waiver accounts · ${esc(ex.templates || 0)} templates.</div><button style="padding:4px 9px;font-size:11px;" onclick="document.getElementById('syncFeedback').classList.add('hidden')">Dismiss</button></div>`);
+        }
         await Promise.all([loadSummary(), loadDocket(), loadExtras()]);
-      } finally { hideLoader(); }
+      } catch (e) {
+        // Keep retrying briefly on transient fetch blip
+      }
+    }
+
+    async function triggerSync() {
+      document.getElementById('syncFeedback').classList.add('hidden');
+      syncPollTicks = 0;
+      showLoader('Starting Tyler Tech case history & file-stamped PDF sync...', { phase: 'history', envelopes_synced: 0, envelopes_total: 0, details_fetched: 0, documents_downloaded: 0 });
+      try {
+        const res = await api('/api/v1/sync', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ async: true }) });
+        if (res.running || res.status === 'running') {
+          if (syncPollTimer) clearInterval(syncPollTimer);
+          syncPollTimer = setInterval(pollSyncJob, 1200);
+          return;
+        }
+        hideLoader();
+        if (res.error) {
+          showSyncBanner(`<div class="clerk-box"><strong>Docket Sync Failed:</strong> ${esc(res.error)}</div>`);
+        }
+        await Promise.all([loadSummary(), loadDocket(), loadExtras()]);
+      } catch (e) {
+        hideLoader();
+        showSyncBanner(`<div class="clerk-box"><strong>Docket Sync Failed:</strong> ${esc(e && e.message ? e.message : e)}</div>`);
+      }
     }
     let browserState = { browsers: [], preferred_browser: 'chrome', effective_browser: 'chrome' };
     let pollTimer = null;
@@ -594,6 +732,31 @@ DASHBOARD_HTML = """<!doctype html>
       await loadSummary();
     }
 
+    let connectPollTimer = null;
+
+    async function pollConnectJob() {
+      const fb = document.getElementById('connectFeedback');
+      try {
+        const st = await api('/api/v1/accounts/connect/status');
+        if (st.running) {
+          showLoader(st.stage || 'Waiting for Tyler Tech sign-in in your browser...');
+          await loadSummary();
+          return;
+        }
+        if (connectPollTimer) { clearInterval(connectPollTimer); connectPollTimer = null; }
+        hideLoader();
+        const res = st.result || {};
+        if (res.authenticated) {
+          fb.innerHTML = `<span class="pill ok">Connected &amp; verified: ${esc((res.account || {}).full_name || (res.account || {}).email || res.alias)}</span>`;
+        } else if (res.message || res.error) {
+          fb.innerHTML = `<div class="clerk-box"><strong>Sign-In Not Completed:</strong> ${esc(res.message || res.error)}</div>`;
+        }
+        await Promise.all([loadSummary(), loadBrowsers()]);
+      } catch (e) {
+        await loadSummary();
+      }
+    }
+
     async function connectBrowserAccount(mode) {
       const bid = browserState.effective_browser || 'chrome';
       const fb = document.getElementById('connectFeedback');
@@ -602,22 +765,33 @@ DASHBOARD_HTML = """<!doctype html>
         ? 'Opening dedicated browser sign-in window...'
         : `Attaching to your live ${bid} profile (spawning browser if closed)...`);
       try {
-        const res = await api('/api/v1/accounts/connect', {
+        const startRes = await api('/api/v1/accounts/connect', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           body: JSON.stringify({
             account: document.getElementById('accAlias').value || 'default',
             portal: document.getElementById('accPortal').value || 'california',
             browser_id: bid,
             mode: mode || 'live',
+            async: true,
           })
         });
-        if (res.authenticated) {
-          fb.innerHTML = `<span class="pill ok">Connected &amp; verified: ${esc((res.account || {}).full_name || (res.account || {}).email || res.alias)}</span>`;
+        if (startRes.running || startRes.status === 'running') {
+          if (connectPollTimer) clearInterval(connectPollTimer);
+          connectPollTimer = setInterval(pollConnectJob, 1500);
+          await loadSummary(); // Immediately show the live "Waiting for Sign-In..." row on the Accounts table!
+          return;
+        }
+        hideLoader();
+        if (startRes.authenticated) {
+          fb.innerHTML = `<span class="pill ok">Connected &amp; verified: ${esc((startRes.account || {}).full_name || (startRes.account || {}).email || startRes.alias)}</span>`;
         } else {
-          fb.innerHTML = `<div class="clerk-box"><strong>Sign-In Not Completed:</strong> ${esc(res.message || res.error || 'Unauthorized — no account was added.')}</div>`;
+          fb.innerHTML = `<div class="clerk-box"><strong>Sign-In Not Completed:</strong> ${esc(startRes.message || startRes.error || 'Unauthorized — no account was added.')}</div>`;
         }
         await Promise.all([loadSummary(), loadBrowsers()]);
-      } finally { hideLoader(); }
+      } catch (e) {
+        hideLoader();
+        await loadSummary();
+      }
     }
     async function savePrivateCredentials() {
       const res = await api('/api/v1/accounts/credentials', {
@@ -682,6 +856,17 @@ DASHBOARD_HTML = """<!doctype html>
 
     (async () => {
       await Promise.all([loadSummary(), loadDocket(), loadExtras(), loadBrowsers(), checkAppInstall()]);
+      // Keep Accounts & live connect state fresh automatically (even while waiting or connecting from CLI/MCP)
+      const st = await api('/api/v1/accounts/connect/status').catch(() => ({}));
+      if (st && st.running) {
+        connectPollTimer = setInterval(pollConnectJob, 1500);
+        pollConnectJob();
+      }
+      setInterval(() => {
+        if (!document.hidden && !connectPollTimer) {
+          loadSummary().catch(() => {});
+        }
+      }, 2500);
     })();
   </script>
 </body>
@@ -710,6 +895,20 @@ class DashboardServer:
         self._thread: threading.Thread | None = None
         self._ocr_cancel = threading.Event()
         self._ocr_state: dict[str, Any] = {"running": False}
+        self._connect_state: dict[str, Any] = {"running": False, "stage": "", "result": None}
+        self._sync_state: dict[str, Any] = {
+            "running": False,
+            "status": "idle",
+            "phase": "",
+            "stage": "",
+            "envelopes_total": 0,
+            "envelopes_synced": 0,
+            "details_fetched": 0,
+            "documents_downloaded": 0,
+            "documents_cached": 0,
+            "result": None,
+            "error": "",
+        }
 
     def is_running(self) -> bool:
         return bool(self._httpd is not None and self._thread is not None and self._thread.is_alive())
@@ -815,6 +1014,8 @@ class DashboardServer:
                             "version": __version__,
                             "canonical_url": f"{CANONICAL_URL}/",
                             "accounts": [a.safe_dict() for a in dash.store.list_accounts()],
+                            "connect_state": dict(dash._connect_state),
+                            "sync_state": dict(dash._sync_state),
                             "portals": [p.to_dict() for p in TYLER_PORTALS.values()],
                             "vault_stats": dash.vault.stats(),
                             "policy": dash.policy_store.load().to_dict(),
@@ -850,6 +1051,12 @@ class DashboardServer:
                     return
                 if path == "/api/v1/auth/browsers":
                     self._send_json(discover_system_browsers(dash.store.config_dir))
+                    return
+                if path == "/api/v1/accounts/connect/status":
+                    self._send_json(dict(dash._connect_state))
+                    return
+                if path == "/api/v1/sync/status":
+                    self._send_json(dict(dash._sync_state))
                     return
                 if path == "/api/v1/app/status":
                     self._send_json(get_app_status(state_dir=dash.store.config_dir))
@@ -972,6 +1179,63 @@ class DashboardServer:
                     if not is_local:
                         self._send_json({"error": "Local loopback only"}, 403)
                         return
+                    if bool(body.get("async", False)):
+                        if dash._connect_state.get("running"):
+                            self._send_json(dict(dash._connect_state))
+                            return
+                        acc = str(body.get("account") or "default")
+                        portal_arg = str(body.get("portal") or "california")
+                        preset = TYLER_PORTALS.get(portal_arg.lower())
+                        portal_label = f"{preset.state} — {preset.name}" if preset else portal_arg
+                        bid_arg = str(body.get("browser_id") or "")
+                        mode_arg = str(body.get("mode") or "live")
+                        use_creds = bool(body.get("use_stored_credentials", False))
+                        dash._connect_state = {
+                            "running": True,
+                            "status": "running",
+                            "alias": acc,
+                            "portal": portal_arg,
+                            "portal_name": portal_label,
+                            "browser_id": bid_arg or "chrome",
+                            "stage": f"Waiting for Tyler Tech sign-in in {bid_arg or 'Google Chrome'}…",
+                            "result": None,
+                        }
+
+                        def _run_connect() -> None:
+                            try:
+                                r = dash.store.login_via_browser(
+                                    acc,
+                                    portal=portal_arg,
+                                    browser_id=bid_arg,
+                                    mode=mode_arg,
+                                    headless=False,
+                                    use_stored_credentials=use_creds,
+                                )
+                                dash._connect_state = {
+                                    "running": False,
+                                    "status": "done",
+                                    "alias": acc,
+                                    "portal": portal_arg,
+                                    "portal_name": portal_label,
+                                    "browser_id": bid_arg or "chrome",
+                                    "stage": "",
+                                    "result": r,
+                                }
+                            except Exception as exc:
+                                dash._connect_state = {
+                                    "running": False,
+                                    "status": "error",
+                                    "alias": acc,
+                                    "portal": portal_arg,
+                                    "portal_name": portal_label,
+                                    "browser_id": bid_arg or "chrome",
+                                    "stage": "",
+                                    "result": {"authenticated": False, "error": str(exc)},
+                                }
+
+                        threading.Thread(target=_run_connect, name="roshi-tyler-connect", daemon=True).start()
+                        self._send_json(dict(dash._connect_state))
+                        return
                     try:
                         res = dash.store.login_via_browser(
                             str(body.get("account") or "default"),
@@ -986,13 +1250,88 @@ class DashboardServer:
                         self._send_json({"authenticated": False, "error": str(exc)}, 500)
                     return
                 if path == "/api/v1/sync":
+                    acct_arg = str(body.get("account") or "")
+                    if bool(body.get("async", False)):
+                        if dash._sync_state.get("running"):
+                            self._send_json(dict(dash._sync_state))
+                            return
+                        dash._sync_state = {
+                            "running": True,
+                            "status": "running",
+                            "phase": "history",
+                            "stage": "Connecting to Tyler Tech & fetching case history...",
+                            "envelopes_total": 0,
+                            "envelopes_synced": 0,
+                            "details_fetched": 0,
+                            "documents_downloaded": 0,
+                            "documents_cached": 0,
+                            "result": None,
+                            "error": "",
+                        }
+
+                        def _on_sync_progress(prog: dict[str, Any]) -> None:
+                            dash._sync_state.update(
+                                {
+                                    "running": True,
+                                    "status": "running",
+                                    "phase": prog.get("phase", ""),
+                                    "stage": prog.get("stage", ""),
+                                    "envelopes_total": prog.get("envelopes_total", 0),
+                                    "envelopes_synced": prog.get("envelopes_synced", 0),
+                                    "details_fetched": prog.get("details_fetched", 0),
+                                    "documents_downloaded": prog.get("documents_downloaded", 0),
+                                    "documents_cached": prog.get("documents_cached", 0),
+                                }
+                            )
+
+                        def _run_sync() -> None:
+                            try:
+                                r = sync_and_evaluate_watches(
+                                    store=dash.store,
+                                    vault=dash.vault,
+                                    policy_store=dash.policy_store,
+                                    rule_store=dash.rule_store,
+                                    account=acct_arg,
+                                    progress_cb=_on_sync_progress,
+                                )
+                                dash._sync_state = {
+                                    "running": False,
+                                    "status": "done",
+                                    "phase": "done",
+                                    "stage": "Sync complete",
+                                    "envelopes_total": r.get("envelopes_synced", 0),
+                                    "envelopes_synced": r.get("envelopes_synced", 0),
+                                    "details_fetched": r.get("details_fetched", 0),
+                                    "documents_downloaded": r.get("documents_downloaded", 0),
+                                    "documents_cached": r.get("documents_cached", 0),
+                                    "result": r,
+                                    "error": "",
+                                }
+                            except Exception as exc:
+                                dash._sync_state = {
+                                    "running": False,
+                                    "status": "error",
+                                    "phase": "error",
+                                    "stage": "",
+                                    "envelopes_total": dash._sync_state.get("envelopes_total", 0),
+                                    "envelopes_synced": dash._sync_state.get("envelopes_synced", 0),
+                                    "details_fetched": dash._sync_state.get("details_fetched", 0),
+                                    "documents_downloaded": dash._sync_state.get("documents_downloaded", 0),
+                                    "documents_cached": dash._sync_state.get("documents_cached", 0),
+                                    "result": None,
+                                    "error": str(exc),
+                                }
+
+                        threading.Thread(target=_run_sync, name="roshi-tyler-sync", daemon=True).start()
+                        self._send_json(dict(dash._sync_state))
+                        return
                     try:
                         res = sync_and_evaluate_watches(
                             store=dash.store,
                             vault=dash.vault,
                             policy_store=dash.policy_store,
                             rule_store=dash.rule_store,
-                            account=str(body.get("account") or ""),
+                            account=acct_arg,
                         )
                         self._send_json(res)
                     except Exception as exc:
