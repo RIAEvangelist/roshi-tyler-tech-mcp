@@ -520,7 +520,12 @@ class AccountStore:
         creds = self.load_credentials(slug) if use_stored_credentials else None
 
         def _fetch_verified_session(page: Any) -> dict[str, Any] | None:
-            """Return verified claims + user + firm ONLY when truly authenticated (HTTP 200 + JWT + userID/email)."""
+            """Return verified user + claims + firm ONLY when truly authenticated (HTTP 200 + real userID/email).
+
+            IMPORTANT: Tyler OfsEfsp BFF endpoints authenticate via OWIN session cookies (`credentials: 'include'`).
+            Sending an unrequested `Authorization: Bearer <jwt>` header can trigger HTTP 401 on WS-Fed OWIN portals,
+            so we ALWAYS probe `/user/current` with cookies first and only fall back to Bearer JWT if needed.
+            """
             try:
                 res = page.evaluate(
                     """async (apiBase) => {
@@ -534,22 +539,41 @@ class AccountStore:
                                 return { _status: r.status, _ok: true, body };
                             } catch (e) { return { _status: 0, _ok: false }; }
                         };
+                        const hasUserIdentity = (uRes) => {
+                            if (!uRes || !uRes._ok || !uRes.body) return false;
+                            const d = (uRes.body && typeof uRes.body.data === 'object' && uRes.body.data) ? uRes.body.data : uRes.body;
+                            if (!d || typeof d !== 'object') return false;
+                            return Boolean(d.userID || d.userId || d.email || d.Email || d.userName);
+                        };
+
                         const claimsRes = await getJson('/auth/claims', '');
-                        if (!claimsRes._ok || !claimsRes.body) return null;
-                        const jwt = String(claimsRes.body.jwt || '').trim();
-                        if (!jwt) return null;
-                        const userRes = await getJson('/user/current', jwt);
-                        if (!userRes._ok || !userRes.body) return null;
-                        const udata = (userRes.body && userRes.body.data) ? userRes.body.data : {};
-                        if (!udata.userID && !udata.email) return null;
+                        const jwt = (claimsRes._ok && claimsRes.body && claimsRes.body.jwt) ? String(claimsRes.body.jwt).trim() : '';
+
+                        // 1. Try OWIN cookie-first auth (exact mechanism used by Tyler OfsEfsp Angular SPA)
+                        let activeJwt = '';
+                        let userRes = await getJson('/user/current', '');
+                        if (!hasUserIdentity(userRes) && jwt) {
+                            // 2. Fallback to Bearer JWT for Okta/token-gated portals
+                            const bearerUser = await getJson('/user/current', jwt);
+                            if (hasUserIdentity(bearerUser)) {
+                                userRes = bearerUser;
+                                activeJwt = jwt;
+                            }
+                        }
+                        if (!hasUserIdentity(userRes)) {
+                            return { _authenticated: false, _userStatus: userRes._status || 0, _claimsStatus: claimsRes._status || 0, _hasJwt: Boolean(jwt) };
+                        }
+
                         const [firmRes, readyRes, researchRes, authCfgRes] = await Promise.all([
-                            getJson('/firmdetails/get', jwt),
-                            getJson('/dashboard/readiness', jwt),
-                            getJson('/siteconfig/researchsite/', jwt),
-                            getJson('/auth/config', jwt),
+                            getJson('/firmdetails/get', activeJwt),
+                            getJson('/dashboard/readiness', activeJwt),
+                            getJson('/siteconfig/researchsite/', activeJwt),
+                            getJson('/auth/config', activeJwt),
                         ]);
                         return {
-                            claims: claimsRes.body,
+                            _authenticated: true,
+                            _authMode: activeJwt ? 'bearer_jwt' : 'owin_cookie',
+                            claims: claimsRes._ok ? claimsRes.body : {},
                             user: userRes.body,
                             firm: firmRes._ok ? firmRes.body : null,
                             readiness: readyRes._ok ? readyRes.body : null,
@@ -559,7 +583,7 @@ class AccountStore:
                     }""",
                     target_api,
                 )
-                if isinstance(res, dict) and res.get("claims") and res.get("user"):
+                if isinstance(res, dict) and res.get("_authenticated") is True and res.get("user"):
                     return res
                 return None
             except Exception:
@@ -634,8 +658,21 @@ class AccountStore:
             }
 
         def _wait_and_capture(page: Any, context: Any, extra: dict[str, Any]) -> dict[str, Any]:
+            def _scan_all_portal_pages() -> tuple[Any, dict[str, Any] | None]:
+                # Check primary page first, then any other open tab on target_host (handles login finishing in a new tab!)
+                candidates = [page] + [pg for pg in getattr(context, "pages", []) if pg is not page]
+                for pg in candidates:
+                    try:
+                        if target_host in (pg.url or "").lower():
+                            v = _fetch_verified_session(pg)
+                            if v:
+                                return pg, v
+                    except Exception:
+                        continue
+                return page, None
+
             apply_agent_tab_indicator(page, f"Checking {preset.name} session…", mode="active")
-            verified = _fetch_verified_session(page)
+            active_page, verified = _scan_all_portal_pages()
             if not verified:
                 apply_agent_tab_indicator(page, "Waiting for Tyler Tech sign-in…", mode="active")
                 if target_host not in (page.url or "").lower():
@@ -645,7 +682,7 @@ class AccountStore:
                         apply_agent_tab_indicator(page, "Waiting for Tyler Tech sign-in…", mode="active")
                     except Exception:
                         pass
-                verified = _fetch_verified_session(page)
+                active_page, verified = _scan_all_portal_pages()
 
             if not verified:
                 if creds:
@@ -666,11 +703,16 @@ class AccountStore:
 
                 deadline = time.monotonic() + max(15, int(timeout_seconds))
                 while time.monotonic() < deadline:
-                    if target_host in (page.url or "").lower() and "/ui/landing" not in (page.url or "").lower():
-                        verified = _fetch_verified_session(page)
-                        if verified:
-                            break
-                    time.sleep(1.2)
+                    active_page, verified = _scan_all_portal_pages()
+                    if verified:
+                        break
+                    # Keep indicator alive across login redirects back to Tyler Tech
+                    try:
+                        if target_host in (page.url or "").lower():
+                            apply_agent_tab_indicator(page, "Waiting for Tyler Tech sign-in…", mode="active")
+                    except Exception:
+                        pass
+                    time.sleep(1.0)
 
             if not verified:
                 clear_agent_tab_indicator(page)
@@ -685,8 +727,11 @@ class AccountStore:
                     **extra,
                 }
 
+            apply_agent_tab_indicator(active_page, "Verified! Saving encrypted session…", mode="active")
             res = _persist_verified(context, verified, extra)
             clear_agent_tab_indicator(page)
+            if active_page is not page:
+                clear_agent_tab_indicator(active_page)
             return res
 
         # --- Primary Path: Live User Chrome Profile via Persistent Single-Approval CDP Bridge ---

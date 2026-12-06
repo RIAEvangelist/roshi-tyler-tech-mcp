@@ -121,7 +121,9 @@ class TylerTechClient:
             "Referer": self.profile.dashboard_url,
             "Origin": self.profile.portal_origin,
         }
-        if self._jwt:
+        # OfsEfsp WS-Fed OWIN portals authenticate via session cookies (`credentials: 'include'`);
+        # only attach Bearer JWT upfront on Okta-based portals (otherwise retry with Bearer on 401).
+        if self._jwt and self.profile.use_okta:
             headers["Authorization"] = f"Bearer {self._jwt}"
         return httpx.Client(
             cookies=jar,
@@ -278,13 +280,16 @@ class TylerTechClient:
         """Verify live session and refresh account profile metadata (user, firm, readiness, re:Search)."""
         try:
             claims = self._request_json("GET", "/auth/claims")
-            if not isinstance(claims, dict) or not (claims.get("jwt") or claims.get("efspSession")):
+            if not isinstance(claims, dict):
+                claims = {}
+            user_resp = self._request_json("GET", "/user/current")
+            u = (user_resp.get("data") if isinstance(user_resp, dict) else None) or {}
+            if not (u.get("userID") or u.get("userId") or u.get("email")):
                 return {"authenticated": False, "alias": self.alias, "portal": self.profile.portal_code}
 
             jwt_tok = str(claims.get("jwt") or "")
             if jwt_tok:
                 self._jwt = jwt_tok
-                self._client.headers["Authorization"] = f"Bearer {jwt_tok}"
                 self.store.save_session_bundle(
                     self.alias,
                     jwt=jwt_tok,
@@ -295,15 +300,12 @@ class TylerTechClient:
             if isinstance(csm, dict):
                 self.profile.csm_claims = sorted(k for k, v in csm.items() if v)
 
-            user_resp = self._request_json("GET", "/user/current")
             firm_resp = self._request_json("GET", "/firmdetails/get")
             readiness = self._request_json("GET", "/dashboard/readiness")
             try:
                 research = self._request_json("GET", "/siteconfig/researchsite/")
             except Exception:
                 research = {}
-
-            u = (user_resp.get("data") if isinstance(user_resp, dict) else None) or {}
             if u.get("email"):
                 self.profile.email = str(u["email"])
             if u.get("userID"):
