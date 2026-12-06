@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Roshi's Tyler Tech MCP — Multi-State Odyssey File &amp; Serve</title>
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <nav class="topbar">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" />Roshi's Tyler Tech MCP</a>
+    <div class="nav-links">
+      <a class="active" href="index.html">Overview</a>
+      <a href="filing.html">Filing &amp; eService</a>
+      <a href="monitoring.html">Monitoring &amp; OCR</a>
+      <a href="tools.html">MCP Tools</a>
+      <a href="cli.html">CLI &amp; Hosts</a>
+      <a href="security.html">Security &amp; Policy</a>
+      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub ↗</a>
+    </div>
+  </nav>
+  <main>
+    <img class="hero-banner" src="assets/roshi-tyler-tech-mcp-header.png" alt="Roshi's Tyler Tech MCP Sanctuary Banner" />
+    <h1>Roshi's Tyler Tech MCP</h1>
+    <p>Multi-state <strong>Tyler Technologies Odyssey File &amp; Serve (<code>OfsEfsp</code>)</strong> court eFiling, eService, clerk rejection monitoring, Copy-Envelope refiling, case search, service contacts, filing templates, fee waivers, local PDF OCR, calibrated Decisions search, and a SHA-256 conformed-copy vault.</p>
+
+    <div class="notice">
+      <strong>100% Local-First Software:</strong> Installed and run locally on <strong>your own machine, device, or private server</strong> — never a cloud SaaS. Works natively with <strong>Hermes</strong>, <strong>OpenClaw</strong>, <strong>goose</strong>, <strong>Cline</strong>, <strong>VS Code</strong>, <strong>Antigravity</strong>, <strong>Claude Code</strong>, and <strong>OpenAI Codex</strong>.
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3><a href="filing.html">Draft-First Filing &amp; eService →</a></h3>
+        <p>21+ state presets (eFileCA, eFileTX, eFileIL, eFileGA &amp; more), 6-step wizard staging via <em>Save Draft And Exit</em>, Copy Envelope refiling, and 25 MB / 35 MB preflight checks.</p>
+      </div>
+      <div class="card">
+        <h3><a href="monitoring.html">Clerk Monitor, OCR &amp; Decisions →</a></h3>
+        <p>Track all 10 Tyler statuses, capture exact Reviewer Comments, archive File-Stamped copies with SHA-256, run resource-safe PDF OCR, and search via local Decision models.</p>
+      </div>
+      <div class="card">
+        <h3><a href="tools.html">36 MCP Tools &amp; Extras →</a></h3>
+        <p>Full One Legal MCP parity plus live Case Search, Master Service Contacts, Filing Templates, Bookmarks, Masked Payment &amp; Fee Waiver Accounts, and <code>re:Search</code> links.</p>
+      </div>
+      <div class="card">
+        <h3><a href="security.html">DPAPI Vault &amp; CLI-Locked Policy →</a></h3>
+        <p>Windows DPAPI / <code>0600</code> local encryption, CLI-lockable <code>draft_only_mode</code>, fee caps, sealed-case ignore lists, and <code>local_only</code> default hosting.</p>
+      </div>
+    </div>
+
+    <h2>Quick Install (All AI Hosts)</h2>
+    <pre>{
+  "mcpServers": {
+    "roshi-tyler-tech-mcp": {
+      "command": "python",
+      "args": ["C:/path/to/roshi-tyler-tech-mcp/bootstrap_mcp.py"]
+    }
+  }
+}</pre>
+  </main>
+  <footer>
+    <strong>100% Local-First Software</strong> — runs locally on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
+    <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
+  </footer>
+</body>
+</html>

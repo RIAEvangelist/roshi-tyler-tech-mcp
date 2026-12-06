@@ -1,0 +1,12 @@
+{
+  "name": "roshi-tyler-tech-mcp",
+  "version": "0.1.0",
+  "description": "Roshi's Tyler Tech MCP — Multi-state Odyssey File & Serve (OfsEfsp) Court eFiling, eService, Clerk Rejection Monitoring, Service Contacts, Templates, Fee Waivers, and SHA-256 Conformed-Copy Vault.",
+  "author": {
+    "name": "RIAEvangelist (Roshi)",
+    "url": "https://github.com/RIAEvangelist"
+  },
+  "homepage": "https://riaevangelist.github.io/roshi-tyler-tech-mcp/",
+  "repository": "https://github.com/RIAEvangelist/roshi-tyler-tech-mcp",
+  "license": "MIT"
+}

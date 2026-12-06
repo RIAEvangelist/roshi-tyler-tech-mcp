@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Filing &amp; eService — Roshi's Tyler Tech MCP</title>
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <nav class="topbar">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" />Roshi's Tyler Tech MCP</a>
+    <div class="nav-links">
+      <a href="index.html">Overview</a>
+      <a class="active" href="filing.html">Filing &amp; eService</a>
+      <a href="monitoring.html">Monitoring &amp; OCR</a>
+      <a href="tools.html">MCP Tools</a>
+      <a href="cli.html">CLI &amp; Hosts</a>
+      <a href="security.html">Security &amp; Policy</a>
+      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub ↗</a>
+    </div>
+  </nav>
+  <main>
+    <h1>Multi-State Filing, eService &amp; Copy-Envelope Refiling</h1>
+    <p>Every Tyler Technologies Odyssey File &amp; Serve (<code>OfsEfsp</code>) portal shares the same 6-step Angular / Tyler Forge envelope workflow — across California, Texas, Illinois, Georgia, Indiana, Nevada, Washington, North Carolina, Maryland, Minnesota, DC, and custom county portals.</p>
+
+    <h2>Draft-First Safety Ladder</h2>
+    <table>
+      <thead><tr><th>Mode</th><th>Portal Writes</th><th>Court Fees</th><th>Requirements</th></tr></thead>
+      <tbody>
+        <tr><td><code>dry_run</code> (default)</td><td>None</td><td>$0</td><td>Validates PDFs, SHA-256, 25 MB attachment / 35 MB envelope caps, and policy</td></tr>
+        <tr><td><code>save_draft</code></td><td>Creates Draft via <em>Save Draft And Exit</em></td><td>$0</td><td><code>mode="save_draft", dry_run=False</code> — safe human review in Tyler Tech</td></tr>
+        <tr><td><code>submit</code></td><td>Live court filing</td><td>Court + EFSP fees (or Waiver)</td><td><code>mode="submit", dry_run=False, confirm_submit=True</code> + policy unlocked &amp; under fee cap</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Tyler-Native Workflows</h2>
+    <ul>
+      <li><strong><code>create_filing_envelope</code></strong>: Supports <code>eFile Only</code> and <code>eFile and Serve</code>, initial case creation or subsequent filings into existing cases, lead document + attachments, courtesy &amp; preliminary copy emails, comments to court, and payment or <strong>Fee Waiver</strong> accounts.</li>
+      <li><strong><code>create_eservice_envelope</code></strong>: Standalone <code>Service Only</code> electronic or mail service using firm/public Service Contacts.</li>
+      <li><strong><code>copy_rejected_envelope</code></strong>: Invokes Tyler Tech's native <strong>Copy Envelope</strong> action for <code>Rejected</code> or <code>Returned For Correction</code> envelopes.</li>
+      <li><strong><code>lookup_court_filing_rules</code></strong>: Reads live court extended configs (attachment limits, redaction enforcement, partial waiver percentages, eService consent, hearing scheduling) and case-number format hints.</li>
+    </ul>
+  </main>
+  <footer>
+    <strong>100% Local-First Software</strong> — runs locally on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
+    <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
+  </footer>
+</body>
+</html>

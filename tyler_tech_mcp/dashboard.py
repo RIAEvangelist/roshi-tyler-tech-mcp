@@ -1,0 +1,1073 @@
+"""Localhost Tyler Tech Court-Clerk Dashboard, REST API, PWA & Hosting Control Server.
+
+Served locally on loopback `127.0.0.1:8798` behind `https://roshi.tyler.local/` (opt-in Intranet
+LAN mode binds `0.0.0.0` with mandatory `rsh_...` Bearer token auth). Includes:
+  - Zen Mokugyo & Mallet animated loader (`/assets/mokugyo.png`, `/assets/mokugyo-mallet.png`)
+  - Real PWA manifest (`/manifest.webmanifest`), Service Worker (`/sw.js`), and canonical-origin
+    guarded Local Desktop App Install Modal (`GET /api/v1/app/status`, `POST /api/v1/app/install`)
+  - Multi-state Envelopes, Filings, Clerk Reviewer Comments, Drafts, Templates, Service Contacts,
+    Bookmarks, Masked Payment & Fee Waiver Accounts, Batch PDF OCR with Pause/Stop, Calibrated
+    Decisions Search, Multi-State Account Setup, Heartbeat, Policy & Hosting controls.
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import threading
+import urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from . import CANONICAL_HOSTNAME, CANONICAL_URL, DEFAULT_DASHBOARD_PORT, SERVICE_ID, SERVICE_NAME, __version__
+from .auth import AccountStore
+from .client import TylerTechClient
+from .config import DEFAULT_HOST, DEFAULT_PORT, TYLER_PORTALS
+from .converter import download_and_convert_vault_documents, verify_vault_markdown
+from .decisions import decisions_search_documents
+from .desktop_app import (
+    dismiss_app_install_prompt,
+    get_app_status,
+    install_local_desktop_app,
+    open_dashboard_window,
+)
+from .heartbeat import get_heartbeat_singleton, load_heartbeat_config, save_heartbeat_config
+from .hosting import (
+    default_state_dir as hosting_state_dir,
+    get_effective_bearer_token,
+    get_hosting_info,
+    handle_hosting_action,
+    is_loopback_request,
+    reveal_bearer_token,
+    verify_bearer_token,
+)
+from .live_browser import (
+    bring_browser_window_to_front,
+    discover_system_browsers,
+    open_remote_debugging_setup,
+    save_preferred_browser,
+)
+from .policy import PolicyStore
+from .resources import normalize_profile, resolve_resource_budget, resource_snapshot
+from .roshi_ecosystem import ecosystem_status, register_async, self_heal_registration_async
+from .vault import DocketVault
+from .watcher import WatchRuleStore, sync_and_evaluate_watches
+
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+
+_SERVICE_WORKER_JS = """
+self.addEventListener('install', (e) => { self.skipWaiting(); });
+self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+self.addEventListener('fetch', (e) => { /* Pass-through local network strategy */ });
+"""
+
+
+def _build_manifest_json() -> dict[str, Any]:
+    return {
+        "name": "Roshi's Tyler Tech MCP — Court-Clerk Sanctuary",
+        "short_name": "Roshi Tyler Tech",
+        "description": "Multi-state Tyler Technologies Odyssey File & Serve court eFiling, eService, clerk rejection monitoring & SHA-256 conformed-copy vault.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#08101c",
+        "theme_color": "#08101c",
+        "icons": [
+            {"src": "/assets/logo.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ],
+    }
+
+
+DASHBOARD_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Roshi's Tyler Tech MCP — Court-Clerk Sanctuary</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/assets/logo.png" />
+  <meta name="theme-color" content="#08101c" />
+  <style>
+    :root {
+      --bg: #08101c;
+      --panel: #0e1829;
+      --panel-2: #122036;
+      --border: rgba(212,168,83,0.22);
+      --gold: #d4a853;
+      --cyan: #38bdf8;
+      --text: #e8eef7;
+      --muted: #94a3b8;
+      --danger: #f87171;
+      --warn: #fbbf24;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, rgba(56,189,248,0.09), transparent 40%), var(--bg);
+      color: var(--text); min-height: 100vh;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 14px 22px; background: rgba(14,24,41,0.92); border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 40px; height: 40px; object-fit: contain; }
+    .brand h1 { margin: 0; font-size: 18px; color: var(--gold); letter-spacing: 0.3px; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .hdr-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    }
+    .pill.ok { border-color: rgba(52,211,153,0.45); color: var(--ok); }
+    .pill.warn { border-color: rgba(251,191,36,0.5); color: var(--warn); }
+    .pill.danger { border-color: rgba(248,113,113,0.5); color: var(--danger); }
+    button, .btn {
+      background: linear-gradient(135deg, rgba(212,168,83,0.22), rgba(56,189,248,0.16));
+      color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { border-color: var(--gold); }
+    button.primary { background: linear-gradient(135deg, #d4a853, #b58932); color: #08101c; border-color: #d4a853; }
+    button.danger { border-color: rgba(248,113,113,0.55); color: var(--danger); }
+    nav.tabs {
+      display: flex; gap: 6px; padding: 10px 22px; border-bottom: 1px solid rgba(148,163,184,0.14);
+      overflow-x: auto; background: rgba(8,16,28,0.85);
+    }
+    nav.tabs button { background: transparent; border-color: transparent; color: var(--muted); }
+    nav.tabs button.active { background: var(--panel-2); border-color: var(--border); color: var(--gold); }
+    main { max-width: 1380px; margin: 0 auto; padding: 20px 22px 60px; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    }
+    .stat-card .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); }
+    .stat-card .val { font-size: 26px; font-weight: 700; margin-top: 6px; color: var(--gold); }
+    .stat-card.urgent .val { color: var(--danger); }
+    .stat-card.cyan .val { color: var(--cyan); }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 16px; color: var(--gold); display: flex; justify-content: space-between; align-items: center; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    input, select, textarea {
+      background: #091322; color: var(--text); border: 1px solid rgba(148,163,184,0.3);
+      border-radius: 8px; padding: 8px 11px; font-size: 13px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid rgba(148,163,184,0.12); vertical-align: top; }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .status-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; }
+    .st-ok { background: rgba(52,211,153,0.16); color: var(--ok); }
+    .st-urgent { background: rgba(248,113,113,0.18); color: var(--danger); }
+    .st-pending { background: rgba(56,189,248,0.16); color: var(--cyan); }
+    .clerk-box {
+      margin-top: 6px; padding: 8px 10px; border-radius: 8px;
+      background: rgba(248,113,113,0.12); border: 1px solid rgba(248,113,113,0.35); color: #fecaca; font-size: 12px;
+    }
+    .hidden { display: none !important; }
+    /* Zen Mokugyo & Mallet Loader */
+    .mokugyo-loader {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 28px 16px; gap: 10px; text-align: center;
+    }
+    .mokugyo-stage { position: relative; width: 112px; height: 86px; }
+    .mokugyo-body {
+      position: absolute; bottom: 0; left: 16px; width: 80px; height: 64px; object-fit: contain;
+      animation: mokuResonate 1.15s ease-in-out infinite;
+    }
+    .mokugyo-mallet {
+      position: absolute; top: 0; right: 2px; width: 62px; height: 54px; object-fit: contain;
+      transform-origin: 82% 72%; animation: malletTap 1.15s ease-in-out infinite;
+    }
+    .mokugyo-ripple {
+      position: absolute; top: 14px; left: 32px; width: 48px; height: 48px; border-radius: 50%;
+      border: 2px solid rgba(212,168,83,0.55); animation: mokuRipple 1.15s ease-out infinite; pointer-events: none;
+    }
+    @keyframes malletTap {
+      0%, 100% { transform: rotate(-18deg); }
+      45% { transform: rotate(12deg); }
+      55% { transform: rotate(-14deg); }
+    }
+    @keyframes mokuResonate {
+      0%, 42%, 100% { transform: scale(1); }
+      48% { transform: scale(1.04, 0.96); }
+      60% { transform: scale(0.99, 1.02); }
+    }
+    @keyframes mokuRipple {
+      0%, 42% { opacity: 0; transform: scale(0.4); }
+      50% { opacity: 0.85; border-color: rgba(56,189,248,0.75); }
+      100% { opacity: 0; transform: scale(1.9); border-color: rgba(212,168,83,0); }
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(3,8,18,0.78); display: flex;
+      align-items: center; justify-content: center; z-index: 60; padding: 18px;
+    }
+    .modal {
+      max-width: 520px; width: 100%; background: var(--panel); border: 1px solid var(--gold);
+      border-radius: 14px; padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    pre.code { background: #060d18; border: 1px solid rgba(148,163,184,0.18); padding: 10px; border-radius: 8px; overflow-x: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="/assets/logo.png" alt="Roshi's Tyler Tech MCP" />
+      <div>
+        <h1>Roshi's Tyler Tech MCP</h1>
+        <p>Multi-State Odyssey File &amp; Serve · Clerk Rejection Monitor · SHA-256 Conformed Vault · Local OCR &amp; Decisions</p>
+      </div>
+    </div>
+    <div class="hdr-actions">
+      <span id="hostingBadge" class="pill ok">LOCAL ONLY</span>
+      <button id="installAppBtn" class="hidden" onclick="installDesktopApp()">Install App</button>
+      <button class="primary" onclick="triggerSync()">Sync Docket</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="active" data-tab="docket" onclick="switchTab('docket')">Docket &amp; Envelopes</button>
+    <button data-tab="drafts" onclick="switchTab('drafts')">Drafts &amp; Templates</button>
+    <button data-tab="contacts" onclick="switchTab('contacts')">Service Contacts &amp; Payments</button>
+    <button data-tab="decisions" onclick="switchTab('decisions')">Decisions Search &amp; OCR</button>
+    <button data-tab="accounts" onclick="switchTab('accounts')">Accounts, Policy &amp; Hosting</button>
+  </nav>
+
+  <main>
+    <div id="globalLoader" class="card hidden">
+      <div class="mokugyo-loader">
+        <div class="mokugyo-stage">
+          <div class="mokugyo-ripple"></div>
+          <img class="mokugyo-body" src="/assets/mokugyo.png" alt="Mokugyo" />
+          <img class="mokugyo-mallet" src="/assets/mokugyo-mallet.png" alt="Mallet" />
+        </div>
+        <div id="loaderText" style="color:var(--gold);font-weight:600;">Syncing Tyler Tech docket...</div>
+      </div>
+    </div>
+
+    <section class="stats-grid" id="statsGrid"></section>
+
+    <section id="tab-docket">
+      <div class="card">
+        <h2>Envelopes &amp; Filings <span style="font-size:12px;color:var(--muted)" id="docketCount"></span></h2>
+        <div class="row">
+          <input id="searchQuery" placeholder="Search case #, envelope #, clerk comments..." style="flex:1;min-width:220px;" onkeydown="if(event.key==='Enter')loadDocket()" />
+          <select id="statusFilter" onchange="loadDocket()">
+            <option value="">All Statuses</option>
+            <option value="Rejected">Rejected</option>
+            <option value="Returned For Correction">Returned For Correction</option>
+            <option value="Submission Failed">Submission Failed</option>
+            <option value="Submitted">Submitted</option>
+            <option value="Under Review">Under Review</option>
+            <option value="Accepted">Accepted</option>
+            <option value="Receipted">Receipted</option>
+            <option value="Served">Served</option>
+            <option value="Cancelled">Cancelled</option>
+          </select>
+          <button onclick="loadDocket()">Filter</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Envelope #</th><th>Portal / Court</th><th>Case</th><th>Status</th><th>Submitted</th><th>Fees / Docs</th>
+              </tr>
+            </thead>
+            <tbody id="envelopesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-drafts" class="hidden">
+      <div class="card">
+        <h2>Active Tyler Tech Drafts</h2>
+        <table>
+          <thead><tr><th>Draft #</th><th>Portal</th><th>Court</th><th>Case #</th><th>Case Style</th><th>Started</th></tr></thead>
+          <tbody id="draftsBody"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>Filing Templates &amp; Bookmarks</h2>
+        <table>
+          <thead><tr><th>Template Name</th><th>Favorite</th><th>Court</th><th>Category / Type</th></tr></thead>
+          <tbody id="templatesBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-contacts" class="hidden">
+      <div class="card">
+        <h2>Firm &amp; Public Service Contacts</h2>
+        <table>
+          <thead><tr><th>Name</th><th>Email</th><th>Firm</th><th>Service Mode</th></tr></thead>
+          <tbody id="contactsBody"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>Payment &amp; Fee Waiver Accounts (Masked)</h2>
+        <table>
+          <thead><tr><th>Account Name</th><th>Type</th><th>Details</th><th>Status</th></tr></thead>
+          <tbody id="paymentsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-decisions" class="hidden">
+      <div class="card">
+        <h2>100% Local Calibrated Decisions Search</h2>
+        <div class="row">
+          <input id="decQuery" placeholder="Ask a litigation question across every OCR'd filing page..." style="flex:1;min-width:260px;" onkeydown="if(event.key==='Enter')runDecisionsSearch()" />
+          <input id="decCase" placeholder="Case # filter (optional)" style="width:180px;" />
+          <button class="primary" onclick="runDecisionsSearch()">Run Decisions Search</button>
+        </div>
+        <div id="decResults"></div>
+      </div>
+      <div class="card">
+        <h2>Local Court PDF-to-Markdown OCR Vault</h2>
+        <div class="row">
+          <select id="ocrProfile">
+            <option value="gentle">Gentle (&le;25% cores)</option>
+            <option value="balanced" selected>Balanced (&le;50% cores, default)</option>
+            <option value="max">Max (&le;80% cores)</option>
+          </select>
+          <button class="primary" onclick="startBatchOcr()">Convert Pending Court PDFs</button>
+          <button class="danger" onclick="cancelBatchOcr()">Stop / Pause OCR</button>
+          <span id="ocrStatus" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-accounts" class="hidden">
+      <div class="card">
+        <h2>Connect Multi-State Tyler Tech Account (Your Real Browser Profile)</h2>
+        <fieldset id="browserCards" style="border:none;padding:0;margin:0 0 14px;display:flex;gap:10px;flex-wrap:wrap;"></fieldset>
+        <div id="browserCallout" class="card" style="background:var(--panel-2);margin-bottom:12px;font-size:13px;"></div>
+        <div class="row">
+          <input id="accAlias" value="default" placeholder="Alias (e.g. ca-main)" style="width:140px;" />
+          <select id="accPortal"></select>
+          <button id="connectLiveBtn" class="primary" onclick="connectBrowserAccount('live')">Connect via Live Google Chrome</button>
+          <button onclick="connectBrowserAccount('dedicated')" style="font-size:12px;opacity:0.85;">Use Dedicated Profile (Advanced)</button>
+        </div>
+        <details style="margin:8px 0 14px;">
+          <summary style="cursor:pointer;color:var(--muted);font-size:12px;">Optional: Store Encrypted Credentials (DPAPI / 0600 Vault)</summary>
+          <div class="row" style="margin-top:10px;">
+            <input id="accEmail" placeholder="Email" style="width:220px;" />
+            <input id="accPassword" type="password" placeholder="Password (encrypted locally)" style="width:220px;" />
+            <button onclick="savePrivateCredentials()">Store Encrypted Credentials</button>
+          </div>
+        </details>
+        <div id="connectFeedback" style="font-size:13px;margin-bottom:10px;"></div>
+        <div id="accountsList"></div>
+      </div>
+      <div class="card">
+        <h2>Hosting &amp; Intranet (LAN) Access</h2>
+        <div id="hostingPanel"></div>
+      </div>
+      <div class="card">
+        <h2>Safety Policy &amp; Session Heartbeat</h2>
+        <div id="policyPanel"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="installModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <h2 style="margin-top:0;color:var(--gold);">Install Roshi's Tyler Tech as a Local Desktop App</h2>
+      <p style="color:var(--muted);font-size:13px;line-height:1.5;">
+        Create a native chromeless desktop shortcut for <strong>https://roshi.tyler.local/</strong> so your Court-Clerk Sanctuary launches directly with one click.
+      </p>
+      <div class="row" style="justify-content:flex-end;margin-top:16px;">
+        <button onclick="dismissInstallModal()">Not now</button>
+        <button class="primary" onclick="installDesktopApp()">Install Desktop App</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let deferredPrompt = null;
+    const isCanonicalOrigin = () => window.location.protocol === 'https:' && window.location.hostname.toLowerCase() === 'roshi.tyler.local';
+
+    if ('serviceWorker' in navigator && isCanonicalOrigin()) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    window.addEventListener('beforeinstallprompt', (e) => {
+      if (!isCanonicalOrigin()) return;
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById('installAppBtn').classList.remove('hidden');
+    });
+
+    function showLoader(msg) {
+      document.getElementById('loaderText').textContent = msg || 'Working...';
+      document.getElementById('globalLoader').classList.remove('hidden');
+    }
+    function hideLoader() {
+      document.getElementById('globalLoader').classList.add('hidden');
+    }
+    function switchTab(name) {
+      document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      ['docket','drafts','contacts','decisions','accounts'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+      });
+    }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+    function statusClass(st) {
+      const l = (st || '').toLowerCase();
+      if (l.includes('reject') || l.includes('return') || l.includes('fail')) return 'st-urgent';
+      if (l.includes('accept') || l.includes('receipt') || l.includes('served') || l.includes('review')) return 'st-ok';
+      return 'st-pending';
+    }
+
+    async function api(path, opts) {
+      const r = await fetch(path, opts);
+      return await r.json();
+    }
+
+    async function loadSummary() {
+      const d = await api('/api/v1/summary');
+      const s = d.vault_stats || {};
+      const cards = [
+        ['Envelopes', s.envelopes || 0, ''],
+        ['Urgent / Rejected', s.urgent_envelopes || 0, 'urgent'],
+        ['Accepted / Served', s.accepted_envelopes || 0, ''],
+        ['Drafts', s.drafts || 0, 'cyan'],
+        ['Conformed Docs', s.documents || 0, 'cyan'],
+        ['OCR Pages Indexed', s.indexed_pages || 0, ''],
+        ['Service Contacts', s.service_contacts || 0, ''],
+        ['Templates', s.templates || 0, ''],
+      ];
+      document.getElementById('statsGrid').innerHTML = cards.map(([l,v,c]) =>
+        `<div class="stat-card ${c}"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></div>`
+      ).join('');
+
+      const portalsSel = document.getElementById('accPortal');
+      if (portalsSel.options.length === 0 && d.portals) {
+        d.portals.forEach(p => {
+          const opt = document.createElement('option');
+          opt.value = p.code;
+          opt.textContent = `${p.state} — ${p.name}`;
+          portalsSel.appendChild(opt);
+        });
+      }
+
+      const h = d.hosting || {};
+      const badge = document.getElementById('hostingBadge');
+      badge.textContent = h.intranet_enabled ? 'INTRANET (LAN)' : 'LOCAL ONLY';
+      badge.className = 'pill ' + (h.intranet_enabled ? 'warn' : 'ok');
+
+      document.getElementById('accountsList').innerHTML = (d.accounts || []).length
+        ? '<table><thead><tr><th>Alias</th><th>Portal</th><th>User / Firm</th><th>Session</th><th>re:Search</th><th>Actions</th></tr></thead><tbody>' +
+          d.accounts.map(a => `<tr><td><strong>${esc(a.alias)}</strong></td><td>${esc(a.portal_name || a.portal_code)}</td><td>${esc(a.full_name || a.email || '—')}<br><span style="color:var(--muted);font-size:11px;">${esc(a.firm_name || '')}</span></td><td>${(a.has_jwt && a.has_cookies) ? '<span class="pill ok">Verified JWT Session</span>' : '<span class="pill warn">Needs Sign-In</span>'}</td><td>${a.research_url ? `<a href="${esc(a.research_url)}" target="_blank">Open re:Search</a>` : '—'}</td><td><button class="danger" style="padding:4px 9px;font-size:11px;" onclick="removeAccount('${esc(a.alias)}')">Remove</button></td></tr>`).join('') + '</tbody></table>'
+        : '<p style="color:var(--muted);font-size:13px;">No Tyler Tech accounts connected yet. Select your browser &amp; state portal above and click <strong>Connect via Live Google Chrome</strong>.</p>';
+
+      document.getElementById('hostingPanel').innerHTML = `
+        <p style="font-size:13px;color:var(--muted);margin-top:0;">${esc((h.connect_instructions || {}).summary || '')}</p>
+        <div class="row">
+          <span class="pill">Canonical: ${esc(h.canonical_url || 'https://roshi.tyler.local/')}</span>
+          <span class="pill">Token: ${esc(h.token_preview || 'Not generated')}</span>
+          <button onclick="toggleHosting('${h.intranet_enabled ? 'disable_intranet' : 'enable_intranet'}')">${h.intranet_enabled ? 'Switch to Local Only' : 'Enable Intranet (LAN)'}</button>
+          <button onclick="toggleHosting('rotate_token')">Rotate Bearer Token</button>
+        </div>`;
+
+      const pol = d.policy || {};
+      const hb = d.heartbeat || {};
+      document.getElementById('policyPanel').innerHTML = `
+        <div class="row">
+          <span class="pill ${pol.locked ? 'warn' : 'ok'}">Policy: ${pol.locked ? 'CLI LOCKED' : 'Unlocked'}</span>
+          <span class="pill ${pol.draft_only_mode ? 'warn' : ''}">Draft-Only Mode: ${pol.draft_only_mode ? 'ON' : 'OFF'}</span>
+          <span class="pill">Max Envelope Fee Cap: $${esc(pol.max_envelope_fee_usd)}</span>
+          <span class="pill">Heartbeat: ${hb.running ? 'Running' : 'Idle'} (${esc((hb.config || {}).mode || 'http_with_playwright_fallback')})</span>
+        </div>`;
+    }
+
+    async function loadDocket() {
+      const q = encodeURIComponent(document.getElementById('searchQuery').value || '');
+      const st = encodeURIComponent(document.getElementById('statusFilter').value || '');
+      const d = await api(`/api/v1/envelopes?q=${q}&status=${st}`);
+      const rows = d.envelopes || [];
+      document.getElementById('docketCount').textContent = `${rows.length} shown`;
+      document.getElementById('envelopesBody').innerHTML = rows.length ? rows.map(e => `
+        <tr>
+          <td><strong>#${esc(e.envelope_id)}</strong>${e.is_copy_enabled ? '<br><span class="pill warn" style="font-size:10px;padding:1px 6px;">Copy Refile Ready</span>' : ''}</td>
+          <td><strong>${esc((e.portal_code || '').toUpperCase())}</strong><br><span style="color:var(--muted);font-size:12px;">${esc(e.location_description || e.location)}</span></td>
+          <td><strong>${esc(e.case_number || 'Initial Filing')}</strong><br><span style="color:var(--muted);font-size:12px;">${esc(e.case_style || '')}</span>${e.reject_reason ? `<div class="clerk-box"><strong>Clerk / Reviewer Comment:</strong> ${esc(e.reject_reason)}</div>` : ''}</td>
+          <td><span class="status-badge ${statusClass(e.status)}">${esc(e.status)}</span></td>
+          <td>${esc(e.submission_date || e.created_at || '—')}</td>
+          <td>${e.waiver_selected ? '<span class="pill ok">Waiver</span>' : (e.fees_total != null ? '$' + Number(e.fees_total).toFixed(2) : '—')}<br><span style="color:var(--muted);font-size:11px;">${esc(e.document_count || 0)} vaulted docs</span></td>
+        </tr>`).join('') : '<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:24px;">No envelopes vaulted yet. Connect an account and click <strong>Sync Docket</strong>.</td></tr>';
+    }
+
+    async function loadExtras() {
+      const d = await api('/api/v1/extras');
+      document.getElementById('draftsBody').innerHTML = (d.drafts || []).map(x =>
+        `<tr><td>#${esc(x.draft_id)}</td><td>${esc(x.portal_code)}</td><td>${esc(x.location_description)}</td><td>${esc(x.case_number)}</td><td>${esc(x.case_style)}</td><td>${esc(x.created_at)}</td></tr>`
+      ).join('') || '<tr><td colspan="6" style="color:var(--muted);">No drafts synced.</td></tr>';
+      document.getElementById('templatesBody').innerHTML = (d.templates || []).map(x =>
+        `<tr><td><strong>${esc(x.name)}</strong></td><td>${x.is_favorite ? '★' : ''}</td><td>${esc(x.location_description)}</td><td>${esc(x.case_category_description)} / ${esc(x.case_type_description)}</td></tr>`
+      ).join('') || '<tr><td colspan="4" style="color:var(--muted);">No templates synced.</td></tr>';
+      document.getElementById('contactsBody').innerHTML = (d.service_contacts || []).map(x =>
+        `<tr><td>${esc(x.formatted_name)}</td><td>${esc(x.email)}</td><td>${esc(x.firm_name)}</td><td>${x.ineligible_for_electronic_service ? 'Mail Only' : 'eService Eligible'}</td></tr>`
+      ).join('') || '<tr><td colspan="4" style="color:var(--muted);">No service contacts synced.</td></tr>';
+      document.getElementById('paymentsBody').innerHTML = (d.payment_accounts || []).map(x =>
+        `<tr><td><strong>${esc(x.name)}</strong></td><td>${x.is_waiver ? 'Fee Waiver' : esc(x.type)}</td><td>${x.card_last4 ? '**** ' + esc(x.card_last4) : esc(x.waiver_type || '—')}</td><td>${x.is_active ? 'Active' : 'Inactive'}</td></tr>`
+      ).join('') || '<tr><td colspan="4" style="color:var(--muted);">No payment accounts synced.</td></tr>';
+    }
+
+    async function triggerSync() {
+      showLoader('Syncing multi-state Tyler Tech envelopes, clerk comments, drafts & file-stamped copies...');
+      try {
+        await api('/api/v1/sync', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        await Promise.all([loadSummary(), loadDocket(), loadExtras()]);
+      } finally { hideLoader(); }
+    }
+    let browserState = { browsers: [], preferred_browser: 'chrome', effective_browser: 'chrome' };
+    let pollTimer = null;
+
+    function renderBrowserCards() {
+      const container = document.getElementById('browserCards');
+      const callout = document.getElementById('browserCallout');
+      const btn = document.getElementById('connectLiveBtn');
+      const list = browserState.browsers || [];
+      const activeId = browserState.effective_browser || 'chrome';
+      const activeObj = list.find(b => b.id === activeId) || list[0] || { id: 'chrome', name: 'Google Chrome', live_attach_ready: false, running: false, remote_debugging_url: 'chrome://inspect/#remote-debugging' };
+
+      btn.textContent = `Connect via Live ${activeObj.name}`;
+      container.innerHTML = list.map(b => {
+        const isAct = b.id === activeObj.id;
+        return `<label onclick="selectBrowser('${esc(b.id)}')" style="cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:10px 14px;border-radius:10px;min-width:190px;background:${isAct ? 'rgba(212,168,83,0.14)' : 'var(--panel-2)'};border:1px solid ${isAct ? 'var(--gold)' : 'rgba(148,163,184,0.22)'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong>${esc(b.name)}</strong>
+            ${isAct ? '<span class="pill" style="padding:1px 7px;font-size:10px;border-color:var(--gold);color:var(--gold);">✓ Active</span>' : ''}
+          </div>
+          <div style="font-size:11px;color:${b.live_attach_ready ? 'var(--ok)' : 'var(--muted)'};">
+            ${b.live_attach_ready ? '● Live Profile Ready' : (b.running ? '○ Open — Enable Remote Debugging' : '○ Closed — Will Auto-Spawn')}
+          </div>
+        </label>`;
+      }).join('');
+
+      if (activeObj.live_attach_ready) {
+        callout.innerHTML = `<strong style="color:var(--ok);">Live ${esc(activeObj.name)} Ready:</strong> Click <strong>Connect via Live ${esc(activeObj.name)}</strong> to attach directly to your signed-in profile (approve Chrome's native Allow dialog once).`;
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      } else {
+        callout.innerHTML = `<div><strong>Using your real ${esc(activeObj.name)} profile:</strong> If ${esc(activeObj.name)} is closed, clicking Connect will automatically spawn it onto your Tyler Tech portal. To allow direct profile attachment, toggle Remote Debugging on <code>${esc(activeObj.remote_debugging_url)}</code>:</div>
+          <div class="row" style="margin:8px 0 0;">
+            <button onclick="openRemoteDebug('${esc(activeObj.id)}')">Open ${esc(activeObj.remote_debugging_url)} in ${esc(activeObj.name)}</button>
+            <button onclick="navigator.clipboard && navigator.clipboard.writeText('${esc(activeObj.remote_debugging_url)}')">Copy URL</button>
+            <button onclick="loadBrowsers()">Check Again</button>
+          </div>`;
+        if (!pollTimer) { pollTimer = setInterval(loadBrowsers, 2000); }
+      }
+    }
+
+    function selectBrowser(bid) {
+      browserState.preferred_browser = bid;
+      browserState.effective_browser = bid;
+      renderBrowserCards(); // Synchronous 0ms update!
+      api('/api/v1/auth/browser', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ browser: bid }) }).catch(() => {});
+    }
+
+    async function loadBrowsers() {
+      try {
+        browserState = await api('/api/v1/auth/browsers');
+        renderBrowserCards();
+      } catch (e) {}
+    }
+
+    async function openRemoteDebug(bid) {
+      await api('/api/v1/auth/open-remote-debugging', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ browser: bid, force_open: true }) });
+      setTimeout(loadBrowsers, 1200);
+    }
+
+    async function removeAccount(alias) {
+      if (!confirm(`Remove local Tyler Tech account "${alias}"? (Your vaulted court PDFs are never deleted.)`)) return;
+      await api('/api/v1/accounts/remove', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account: alias }) });
+      await loadSummary();
+    }
+
+    async function connectBrowserAccount(mode) {
+      const bid = browserState.effective_browser || 'chrome';
+      const fb = document.getElementById('connectFeedback');
+      fb.innerHTML = '';
+      showLoader(mode === 'dedicated'
+        ? 'Opening dedicated browser sign-in window...'
+        : `Attaching to your live ${bid} profile (spawning browser if closed)...`);
+      try {
+        const res = await api('/api/v1/accounts/connect', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            account: document.getElementById('accAlias').value || 'default',
+            portal: document.getElementById('accPortal').value || 'california',
+            browser_id: bid,
+            mode: mode || 'live',
+          })
+        });
+        if (res.authenticated) {
+          fb.innerHTML = `<span class="pill ok">Connected &amp; verified: ${esc((res.account || {}).full_name || (res.account || {}).email || res.alias)}</span>`;
+        } else {
+          fb.innerHTML = `<div class="clerk-box"><strong>Sign-In Not Completed:</strong> ${esc(res.message || res.error || 'Unauthorized — no account was added.')}</div>`;
+        }
+        await Promise.all([loadSummary(), loadBrowsers()]);
+      } finally { hideLoader(); }
+    }
+    async function savePrivateCredentials() {
+      const res = await api('/api/v1/accounts/credentials', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          account: document.getElementById('accAlias').value || 'default',
+          portal: document.getElementById('accPortal').value || 'california',
+          email: document.getElementById('accEmail').value || '',
+          password: document.getElementById('accPassword').value || '',
+        })
+      });
+      document.getElementById('accPassword').value = '';
+      alert(res.ok ? 'Credentials encrypted locally with DPAPI / 0600 vault.' : (res.error || 'Failed.'));
+      await loadSummary();
+    }
+    async function toggleHosting(action) {
+      await api('/api/v1/hosting', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action }) });
+      await loadSummary();
+    }
+    async function runDecisionsSearch() {
+      const q = document.getElementById('decQuery').value.trim();
+      if (!q) return;
+      showLoader('Running local calibrated Decisions search across converted court pages...');
+      try {
+        const d = await api('/api/v1/decisions', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ query: q, case_number: document.getElementById('decCase').value.trim() })
+        });
+        const hits = d.results || d.matches || [];
+        document.getElementById('decResults').innerHTML = hits.length
+          ? hits.map(h => `<div class="card" style="background:var(--panel-2);"><strong>Case ${esc(h.case_number)} · Envelope #${esc(h.envelope_id || h.order_id)} · Page ${esc(h.page_number)}</strong><p style="font-size:13px;margin:6px 0 0;">${esc(h.evidence || h.snippet || '')}</p></div>`).join('')
+          : `<p style="color:var(--muted);font-size:13px;">${esc(d.message || 'No matching pages indexed yet. Run PDF-to-Markdown OCR first.')}</p>`;
+      } finally { hideLoader(); }
+    }
+    async function startBatchOcr() {
+      const profile = document.getElementById('ocrProfile').value;
+      const res = await api('/api/v1/ocr/start', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ resource_profile: profile }) });
+      document.getElementById('ocrStatus').textContent = res.status || 'started';
+    }
+    async function cancelBatchOcr() {
+      const res = await api('/api/v1/ocr/cancel', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+      document.getElementById('ocrStatus').textContent = res.status || 'cancelled';
+    }
+    async function checkAppInstall() {
+      if (!isCanonicalOrigin()) return;
+      const st = await api('/api/v1/app/status');
+      if (!st.installed && !st.dismissed) {
+        document.getElementById('installModal').classList.remove('hidden');
+        document.getElementById('installAppBtn').classList.remove('hidden');
+      }
+    }
+    async function installDesktopApp() {
+      if (deferredPrompt) { deferredPrompt.prompt(); deferredPrompt = null; }
+      await api('/api/v1/app/install', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+      document.getElementById('installModal').classList.add('hidden');
+      document.getElementById('installAppBtn').classList.add('hidden');
+    }
+    async function dismissInstallModal() {
+      await api('/api/v1/app/dismiss-install', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+      document.getElementById('installModal').classList.add('hidden');
+    }
+
+    (async () => {
+      await Promise.all([loadSummary(), loadDocket(), loadExtras(), loadBrowsers(), checkAppInstall()]);
+    })();
+  </script>
+</body>
+</html>
+"""
+
+
+class DashboardServer:
+    """Thread-safe local HTTP server for Roshi's Tyler Tech MCP Court-Clerk Dashboard."""
+
+    def __init__(
+        self,
+        *,
+        host: str = DEFAULT_HOST,
+        port: int = DEFAULT_PORT,
+        store: AccountStore | None = None,
+        vault: DocketVault | None = None,
+    ) -> None:
+        self.host = host
+        self.port = int(port)
+        self.store = store or AccountStore()
+        self.vault = vault or DocketVault()
+        self.policy_store = PolicyStore(self.store.config_dir)
+        self.rule_store = WatchRuleStore(self.store.config_dir)
+        self._httpd: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self._ocr_cancel = threading.Event()
+        self._ocr_state: dict[str, Any] = {"running": False}
+
+    def is_running(self) -> bool:
+        return bool(self._httpd is not None and self._thread is not None and self._thread.is_alive())
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "running": self.is_running(),
+            "canonical_url": f"{CANONICAL_URL}/",
+            "canonical_hostname": CANONICAL_HOSTNAME,
+            "port": self.port,
+            "hosting": get_hosting_info(self.store.config_dir, port=self.port),
+            "ocr": dict(self._ocr_state),
+        }
+
+    def start(self, *, background: bool = True) -> dict[str, Any]:
+        if self.is_running():
+            return self.status()
+        hosting = get_hosting_info(self.store.config_dir, port=self.port)
+        bind_host = "0.0.0.0" if hosting["intranet_enabled"] else self.host
+        dash = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A002
+                pass
+
+            def _send_json(self, obj: Any, code: int = 200) -> None:
+                raw = json.dumps(obj, default=str).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def _send_bytes(self, data: bytes, ctype: str, code: int = 200) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _check_auth(self) -> bool:
+                client_ip = self.client_address[0] if self.client_address else ""
+                if is_loopback_request(client_ip, self.headers):
+                    return True
+                hinfo = get_hosting_info(dash.store.config_dir, port=dash.port)
+                if not hinfo["intranet_enabled"]:
+                    self._send_json({"error": "Local-only mode active; LAN requests blocked."}, 403)
+                    return False
+                if hinfo["auth_required"]:
+                    expected = get_effective_bearer_token(dash.store.config_dir)
+                    if not verify_bearer_token(self.headers.get("Authorization", ""), expected):
+                        self._send_json({"error": "Unauthorized — Bearer token required for LAN access."}, 401)
+                        return False
+                return True
+
+            def _read_json(self) -> dict[str, Any]:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0:
+                    return {}
+                raw = self.rfile.read(length)
+                try:
+                    val = json.loads(raw.decode("utf-8"))
+                    return val if isinstance(val, dict) else {}
+                except Exception:
+                    return {}
+
+            def do_GET(self) -> None:  # noqa: N802
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                qs = urllib.parse.parse_qs(parsed.query)
+
+                if path == "/api/v1/health":
+                    self._send_json({"status": "ok", "service": SERVICE_ID, "version": __version__, "canonical_url": f"{CANONICAL_URL}/"})
+                    return
+                if not self._check_auth():
+                    return
+
+                get_heartbeat_singleton().record_activity()
+
+                if path == "/" or path == "/index.html":
+                    self._send_bytes(DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")
+                    return
+                if path == "/manifest.webmanifest":
+                    self._send_json(_build_manifest_json())
+                    return
+                if path == "/sw.js":
+                    self._send_bytes(_SERVICE_WORKER_JS.encode("utf-8"), "application/javascript; charset=utf-8")
+                    return
+                if path.startswith("/assets/"):
+                    fname = Path(path[len("/assets/"):]).name
+                    fpath = ASSETS_DIR / fname
+                    if fpath.is_file():
+                        ctype, _ = mimetypes.guess_type(str(fpath))
+                        self._send_bytes(fpath.read_bytes(), ctype or "application/octet-stream")
+                        return
+                    self._send_json({"error": "Asset not found"}, 404)
+                    return
+                if path == "/api/v1/summary":
+                    self._send_json(
+                        {
+                            "service": SERVICE_ID,
+                            "name": SERVICE_NAME,
+                            "version": __version__,
+                            "canonical_url": f"{CANONICAL_URL}/",
+                            "accounts": [a.safe_dict() for a in dash.store.list_accounts()],
+                            "portals": [p.to_dict() for p in TYLER_PORTALS.values()],
+                            "vault_stats": dash.vault.stats(),
+                            "policy": dash.policy_store.load().to_dict(),
+                            "hosting": get_hosting_info(dash.store.config_dir, port=dash.port),
+                            "heartbeat": get_heartbeat_singleton().status(),
+                            "ecosystem": ecosystem_status(),
+                            "resources": resource_snapshot(),
+                        }
+                    )
+                    return
+                if path == "/api/v1/envelopes":
+                    q = (qs.get("q") or [""])[0].strip()
+                    st = (qs.get("status") or [""])[0].strip()
+                    if q:
+                        rows = dash.vault.search_docket(q, limit=100)
+                    else:
+                        rows = dash.vault.list_envelopes(status=st, limit=150)
+                    self._send_json({"envelopes": rows})
+                    return
+                if path == "/api/v1/extras":
+                    self._send_json(
+                        {
+                            "drafts": dash.vault.list_drafts(),
+                            "templates": dash.vault.list_templates(),
+                            "bookmarks": dash.vault.list_bookmarks(),
+                            "service_contacts": dash.vault.list_service_contacts(),
+                            "payment_accounts": dash.vault.list_payment_accounts(),
+                        }
+                    )
+                    return
+                if path == "/api/v1/hosting":
+                    self._send_json(get_hosting_info(dash.store.config_dir, port=dash.port))
+                    return
+                if path == "/api/v1/auth/browsers":
+                    self._send_json(discover_system_browsers(dash.store.config_dir))
+                    return
+                if path == "/api/v1/app/status":
+                    self._send_json(get_app_status(state_dir=dash.store.config_dir))
+                    return
+                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+            def do_POST(self) -> None:  # noqa: N802
+                if not self._check_auth():
+                    return
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                body = self._read_json()
+                client_ip = self.client_address[0] if self.client_address else ""
+                is_local = is_loopback_request(client_ip, self.headers)
+
+                get_heartbeat_singleton().record_activity()
+
+                if path == "/api/v1/hosting":
+                    try:
+                        res = handle_hosting_action(
+                            action=str(body.get("action") or "status"),
+                            require_auth=bool(body.get("require_auth", True)),
+                            state_dir=dash.store.config_dir,
+                            port=dash.port,
+                        )
+                        self._send_json(res)
+                    except Exception as exc:
+                        self._send_json({"error": str(exc)}, 400)
+                    return
+                if path == "/api/v1/hosting/reveal-token":
+                    try:
+                        self._send_json(reveal_bearer_token(dash.store.config_dir, client_ip=client_ip, headers=self.headers, port=dash.port))
+                    except PermissionError as exc:
+                        self._send_json({"error": str(exc)}, 403)
+                    return
+                if path == "/api/v1/app/install":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    self._send_json(install_local_desktop_app(state_dir=dash.store.config_dir, port=dash.port))
+                    return
+                if path == "/api/v1/app/dismiss-install":
+                    self._send_json(dismiss_app_install_prompt(state_dir=dash.store.config_dir))
+                    return
+                if path == "/api/v1/app/open":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    self._send_json(open_dashboard_window(state_dir=dash.store.config_dir, port=dash.port))
+                    return
+                if path == "/api/v1/accounts/credentials":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    email = str(body.get("email") or "").strip()
+                    password = str(body.get("password") or "")
+                    if not email or not password:
+                        self._send_json({"ok": False, "error": "Email and password required."}, 400)
+                        return
+                    prof = dash.store.save_credentials(
+                        str(body.get("account") or "default"),
+                        email,
+                        password,
+                        portal=str(body.get("portal") or "california"),
+                    )
+                    self._send_json({"ok": True, "account": prof.safe_dict()})
+                    return
+                if path == "/api/v1/auth/browser":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    try:
+                        saved = save_preferred_browser(str(body.get("browser") or "chrome"), dash.store.config_dir)
+                        self._send_json({"ok": True, "preferred_browser": saved, **discover_system_browsers(dash.store.config_dir)})
+                    except Exception as exc:
+                        self._send_json({"ok": False, "error": str(exc)}, 400)
+                    return
+                if path == "/api/v1/auth/open-remote-debugging":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    bid = str(body.get("browser") or "chrome")
+                    self._send_json(open_remote_debugging_setup(bid, force_open=bool(body.get("force_open", False))))
+                    return
+                if path == "/api/v1/auth/focus-browser":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    bid = str(body.get("browser") or "chrome")
+                    self._send_json({"focused": bring_browser_window_to_front(bid), "browser": bid})
+                    return
+                if path == "/api/v1/bridge/execute":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    act = str(body.get("action") or "connect")
+                    if act == "connect":
+                        res = dash.store.login_via_browser(
+                            str(body.get("account") or "default"),
+                            portal=str(body.get("portal") or "california"),
+                            portal_url=str(body.get("portal_url") or ""),
+                            browser_id=str(body.get("browser_id") or ""),
+                            mode=str(body.get("mode") or "live"),
+                        )
+                        self._send_json(res)
+                    else:
+                        self._send_json({"error": f"Unknown bridge action: {act!r}"}, 400)
+                    return
+                if path == "/api/v1/accounts/remove":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    alias = str(body.get("account") or "").strip()
+                    if not alias:
+                        self._send_json({"ok": False, "error": "account required"}, 400)
+                        return
+                    self._send_json({"ok": dash.store.remove_account(alias), "account": alias})
+                    return
+                if path == "/api/v1/accounts/connect":
+                    if not is_local:
+                        self._send_json({"error": "Local loopback only"}, 403)
+                        return
+                    try:
+                        res = dash.store.login_via_browser(
+                            str(body.get("account") or "default"),
+                            portal=str(body.get("portal") or "california"),
+                            browser_id=str(body.get("browser_id") or ""),
+                            mode=str(body.get("mode") or "live"),
+                            headless=False,
+                            use_stored_credentials=bool(body.get("use_stored_credentials", False)),
+                        )
+                        self._send_json(res)
+                    except Exception as exc:
+                        self._send_json({"authenticated": False, "error": str(exc)}, 500)
+                    return
+                if path == "/api/v1/sync":
+                    try:
+                        res = sync_and_evaluate_watches(
+                            store=dash.store,
+                            vault=dash.vault,
+                            policy_store=dash.policy_store,
+                            rule_store=dash.rule_store,
+                            account=str(body.get("account") or ""),
+                        )
+                        self._send_json(res)
+                    except Exception as exc:
+                        self._send_json({"error": str(exc)}, 500)
+                    return
+                if path == "/api/v1/decisions":
+                    try:
+                        res = decisions_search_documents(
+                            dash.vault,
+                            str(body.get("query") or ""),
+                            case_number=str(body.get("case_number") or ""),
+                        )
+                        self._send_json(res)
+                    except Exception as exc:
+                        self._send_json({"error": str(exc)}, 500)
+                    return
+                if path == "/api/v1/ocr/start":
+                    if dash._ocr_state.get("running"):
+                        self._send_json({"status": "already_running", "ocr": dash._ocr_state})
+                        return
+                    prof_name = normalize_profile(str(body.get("resource_profile") or "balanced"))
+                    dash._ocr_cancel.clear()
+                    dash._ocr_state = {"running": True, "profile": prof_name}
+
+                    def _run_ocr() -> None:
+                        try:
+                            res = download_and_convert_vault_documents(
+                                client=None,
+                                vault=dash.vault,
+                                policy_store=dash.policy_store,
+                                download_missing=False,
+                                convert_to_markdown=True,
+                                resource_profile=prof_name,
+                                cancel_event=dash._ocr_cancel,
+                            )
+                            dash._ocr_state = {"running": False, "profile": prof_name, "result": res}
+                        except Exception as exc:
+                            dash._ocr_state = {"running": False, "profile": prof_name, "error": str(exc)}
+
+                    threading.Thread(target=_run_ocr, name="roshi-tyler-ocr", daemon=True).start()
+                    self._send_json({"status": "started", "profile": prof_name, "budget": resolve_resource_budget(prof_name).to_dict()})
+                    return
+                if path == "/api/v1/ocr/cancel":
+                    dash._ocr_cancel.set()
+                    self._send_json({"status": "cancel_requested"})
+                    return
+                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+        self._httpd = ThreadingHTTPServer((bind_host, self.port), Handler)
+        register_async(port=self.port, bind_host=bind_host, expected_exposure="intranet" if hosting["intranet_enabled"] else "local_only")
+        self_heal_registration_async(port=self.port)
+        if background:
+            self._thread = threading.Thread(target=self._httpd.serve_forever, name="roshi-tyler-dashboard", daemon=True)
+            self._thread.start()
+            return self.status()
+        self._httpd.serve_forever()
+        return self.status()
+
+    def stop(self) -> dict[str, Any]:
+        if self._httpd is not None:
+            try:
+                self._httpd.shutdown()
+                self._httpd.server_close()
+            except Exception:
+                pass
+            self._httpd = None
+            self._thread = None
+        return self.status()
+
+
+_DASHBOARD_SINGLETON: DashboardServer | None = None
+
+
+def get_dashboard_singleton() -> DashboardServer:
+    global _DASHBOARD_SINGLETON
+    if _DASHBOARD_SINGLETON is None:
+        _DASHBOARD_SINGLETON = DashboardServer()
+    return _DASHBOARD_SINGLETON

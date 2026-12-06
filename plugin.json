@@ -1,0 +1,18 @@
+{
+  "name": "roshi-tyler-tech-mcp",
+  "displayName": "Roshi's Tyler Tech MCP",
+  "version": "0.1.0",
+  "description": "Multi-state Tyler Technologies Odyssey File & Serve (OfsEfsp) court eFiling, eService, clerk rejection monitoring, service contacts, templates, fee waivers, SHA-256 conformed-copy vault, local PDF OCR, and calibrated Decisions search MCP server, CLI, and localhost dashboard.",
+  "author": {
+    "name": "RIAEvangelist (Roshi)",
+    "url": "https://github.com/RIAEvangelist"
+  },
+  "homepage": "https://riaevangelist.github.io/roshi-tyler-tech-mcp/",
+  "repository": "https://github.com/RIAEvangelist/roshi-tyler-tech-mcp",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Connect my Tyler Tech eFile California account and sync my active envelopes, clerk comments, and file-stamped copies into my local vault",
+    "Check for any Rejected or Returned For Correction envelopes and show the exact Reviewer Comments and Copy Envelope refiling status",
+    "Prepare a subsequent eFile and Serve envelope as a Tyler Tech draft without submitting"
+  ]
+}

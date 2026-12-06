@@ -1,0 +1,13 @@
+{
+  "name": "roshi-tyler-tech-mcp",
+  "owner": {
+    "name": "RIAEvangelist"
+  },
+  "plugins": [
+    {
+      "name": "roshi-tyler-tech-mcp",
+      "source": "./",
+      "description": "Multi-state Tyler Technologies Odyssey File & Serve (OfsEfsp) court eFiling, eService, clerk rejection monitoring, service contacts, templates, fee waivers & SHA-256 conformed-copy vault."
+    }
+  ]
+}

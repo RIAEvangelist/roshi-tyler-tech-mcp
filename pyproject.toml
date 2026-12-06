@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roshi-tyler-tech-mcp"
+version = "0.1.0"
+description = "Roshi's Tyler Tech MCP — Multi-state Tyler Technologies Odyssey File & Serve (OfsEfsp) court eFiling, eService, clerk rejection monitoring, service contacts, templates, fee waivers, SHA-256 conformed-copy vault, local PDF OCR, and calibrated Decisions search MCP server, CLI, and localhost dashboard for Hermes, Antigravity, Claude Code, Codex, and open-source AI agents."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "RIAEvangelist (Roshi)" },
+]
+keywords = [
+    "tyler-technologies",
+    "odyssey-file-and-serve",
+    "efileca",
+    "efiletx",
+    "efiling",
+    "eservice",
+    "court-filing",
+    "court-clerk",
+    "legal-tech",
+    "litigation",
+    "conformed-copies",
+    "chain-of-custody",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "hermes",
+    "antigravity",
+    "claude",
+    "codex",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Legal Industry",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
+]
+dependencies = [
+    "mcp>=1.6.0",
+    "httpx>=0.27.0",
+    "playwright>=1.48.0",
+]
+
+[project.optional-dependencies]
+crypto = ["cryptography>=42.0.0"]
+ocr = [
+    "pymupdf>=1.25.0",
+    "rapidocr-onnxruntime>=1.2.0",
+    "opencv-python>=4.10.0",
+    "pillow>=11.0.0",
+]
+dev = ["pytest>=8.0.0"]
+
+[project.urls]
+Homepage = "https://riaevangelist.github.io/roshi-tyler-tech-mcp/"
+Documentation = "https://riaevangelist.github.io/roshi-tyler-tech-mcp/"
+Repository = "https://github.com/RIAEvangelist/roshi-tyler-tech-mcp"
+Issues = "https://github.com/RIAEvangelist/roshi-tyler-tech-mcp/issues"
+
+[project.scripts]
+roshi-tyler-tech-mcp = "tyler_tech_mcp.server:main"
+roshi-tyler-tech-cli = "tyler_tech_mcp.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["tyler_tech_mcp*"]

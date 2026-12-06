@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "roshi-tyler-tech-mcp": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["bootstrap_mcp.py"]
+    }
+  }
+}

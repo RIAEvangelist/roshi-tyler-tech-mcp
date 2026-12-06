@@ -1,0 +1,10 @@
+{
+  "name": "roshi-tyler-tech-mcp",
+  "plugins": [
+    {
+      "name": "roshi-tyler-tech-mcp",
+      "source": "./",
+      "description": "Roshi's Tyler Tech MCP — Multi-state Odyssey File & Serve (OfsEfsp) court clerk monitoring, eFiling, eService, service contacts, templates & SHA-256 conformed-copy vault."
+    }
+  ]
+}

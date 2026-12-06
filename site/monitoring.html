@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Monitoring, OCR &amp; Decisions — Roshi's Tyler Tech MCP</title>
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <nav class="topbar">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" />Roshi's Tyler Tech MCP</a>
+    <div class="nav-links">
+      <a href="index.html">Overview</a>
+      <a href="filing.html">Filing &amp; eService</a>
+      <a class="active" href="monitoring.html">Monitoring &amp; OCR</a>
+      <a href="tools.html">MCP Tools</a>
+      <a href="cli.html">CLI &amp; Hosts</a>
+      <a href="security.html">Security &amp; Policy</a>
+      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub ↗</a>
+    </div>
+  </nav>
+  <main>
+    <h1>Clerk Rejection Monitoring, Local OCR &amp; Decisions Search</h1>
+    <h2>Real-Time Docket Sync &amp; Conformed Vault</h2>
+    <p><code>sync_docket</code> polls <code>/OfsEfsp/api/filinghistory/filing/history</code> and <code>/api/envelope/details</code>, records append-only status history across all 10 Tyler statuses, captures exact <strong>Reviewer Comments</strong> (<code>rejectReason</code>), tracks eService delivery/open timestamps, and archives both <strong>File-Stamped</strong> conformed copies and <strong>Original</strong> uploads with SHA-256 checksums under <code>~/RoshiTylerTech/</code>.</p>
+
+    <h2>Resource-Safe Court PDF-to-Markdown OCR</h2>
+    <p><code>download_and_convert_docket</code> and <code>convert_court_pdf</code> convert scanned and native court PDFs into clean, searchable Markdown with court stamp extraction, Judicial Council checkbox detection, and page-level FTS5 indexing — governed by OS CPU affinity, verified ONNXRuntime thread/spin caps, RAM headroom gates, and <code>gentle</code> / <code>balanced</code> / <code>max</code> profiles.</p>
+
+    <h2>100% Local Calibrated Decisions Search</h2>
+    <p><code>decisions_search_documents</code> searches every OCR'd court filing page using self-hosted open-weight Decision models via <strong>Roshi Model Manager</strong> (<code>https://roshi.models.local/</code>), <code>llama.cpp</code> (<code>/v1/systemone</code>), <code>vLLM</code>, <code>Ollama</code>, or zero-model BM25 fallback — with zero cloud API fees and zero document egress.</p>
+  </main>
+  <footer>
+    <strong>100% Local-First Software</strong> — runs locally on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
+    <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
+  </footer>
+</body>
+</html>

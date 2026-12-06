@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Security &amp; Policy — Roshi's Tyler Tech MCP</title>
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <nav class="topbar">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" />Roshi's Tyler Tech MCP</a>
+    <div class="nav-links">
+      <a href="index.html">Overview</a>
+      <a href="filing.html">Filing &amp; eService</a>
+      <a href="monitoring.html">Monitoring &amp; OCR</a>
+      <a href="tools.html">MCP Tools</a>
+      <a href="cli.html">CLI &amp; Hosts</a>
+      <a class="active" href="security.html">Security &amp; Policy</a>
+      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub ↗</a>
+    </div>
+  </nav>
+  <main>
+    <h1>Credential Vault, CLI-Lockable Policy &amp; Local Hosting</h1>
+    <ul>
+      <li><strong>Encrypted at Rest:</strong> Credentials, OWIN cookies, and JWTs are encrypted with Windows DPAPI (Windows) or PBKDF2-HMAC-SHA256 + <code>0600</code> keyfile (macOS/Linux) under <code>~/.roshi-tyler-tech-mcp/</code>.</li>
+      <li><strong>CLI-Lockable Filing Policy:</strong> Run <code>roshi-tyler-tech-cli policy draft-only-on &amp;&amp; roshi-tyler-tech-cli policy lock</code> so no AI agent can ever submit a paid court filing or raise fee caps.</li>
+      <li><strong>Zero CAPTCHA Bypass:</strong> Interactive browser sign-in lets you complete WS-Fed, Okta, MFA, and reCAPTCHA directly.</li>
+      <li><strong>Local-Only by Default:</strong> Dashboard listens strictly on loopback behind <code>https://roshi.tyler.local/</code>. Opt-in Intranet (LAN) mode enforces mandatory <code>rsh_...</code> Bearer token authentication.</li>
+    </ul>
+  </main>
+  <footer>
+    <strong>100% Local-First Software</strong> — runs locally on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
+    <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
+  </footer>
+</body>
+</html>
