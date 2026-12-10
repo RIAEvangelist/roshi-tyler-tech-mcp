@@ -1399,7 +1399,12 @@ class DashboardServer:
             local_hostname=_LAN_CANON_HOST,
             get_state_fn=_lan_state,
         )
-        self._httpd = ThreadingHTTPServer((bind_host, self.port), wrapped_handler)
+        from .lan_share import bind_http_server_with_fallback
+
+        self._httpd, actual_port, _fell_back = bind_http_server_with_fallback(
+            ThreadingHTTPServer, bind_host, self.port, wrapped_handler
+        )
+        self.port = actual_port
         register_async(port=self.port, bind_host=bind_host, expected_exposure="intranet" if hosting["intranet_enabled"] else "local_only")
         self_heal_registration_async(port=self.port)
         if background:
