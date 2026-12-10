@@ -1380,7 +1380,26 @@ class DashboardServer:
                     return
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
-        self._httpd = ThreadingHTTPServer((bind_host, self.port), Handler)
+        from .hosting import LOCAL_HOSTNAME as _LAN_CANON_HOST, get_effective_bearer_token, load_hosting_config
+        from .lan_share import wrap_handler_with_lan_share
+
+        def _lan_state(_h: Any) -> dict[str, Any]:
+            hc = load_hosting_config(self.store.config_dir)
+            tok = str(get_effective_bearer_token(self.store.config_dir) or hc.get("bearer_token") or "").strip()
+            return {
+                "intranet_enabled": str(hc.get("mode") or "local_only") == "intranet" or bind_host in ("0.0.0.0", "::"),
+                "require_auth": bool(hc.get("require_auth", True)),
+                "bearer_token": tok,
+                "port": int(self.port),
+            }
+
+        wrapped_handler = wrap_handler_with_lan_share(
+            Handler,
+            service_name="Roshi's Tyler Tech",
+            local_hostname=_LAN_CANON_HOST,
+            get_state_fn=_lan_state,
+        )
+        self._httpd = ThreadingHTTPServer((bind_host, self.port), wrapped_handler)
         register_async(port=self.port, bind_host=bind_host, expected_exposure="intranet" if hosting["intranet_enabled"] else "local_only")
         self_heal_registration_async(port=self.port)
         if background:
