@@ -15,6 +15,7 @@ Implements the global Roshi Live-Browser Standard (`roshi-google-web-signin`):
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import ctypes
 import json
@@ -307,10 +308,44 @@ def bring_browser_window_to_front(browser_id: str = "chrome") -> bool:
     return False
 
 
-def open_url_in_user_browser(url: str, *, browser_id: str = "chrome") -> dict[str, Any]:
-    """Launch or open a URL directly in the user's REAL browser profile (zero custom profile flags, NEVER about:blank)."""
+def open_url_in_user_browser(
+    url: str,
+    *,
+    browser_id: str = "chrome",
+    profile_directory: str | None = None,
+    account_hint: str | None = None,
+    mcp_id: str = "roshi-tyler-tech-mcp",
+) -> dict[str, Any]:
+    """Launch or open a URL directly in the resolved `--profile-directory` of the user's REAL browser (NEVER about:blank)."""
+    from .browser_profiles import (
+        is_isolated_windows_desktop,
+        resolve_profile_for_account,
+        try_delegate_open_via_server_manager,
+    )
+
     if not url or url.strip().lower() == "about:blank":
         raise ValueError("Target URL must be a real page URL, never about:blank.")
+
+    resolved = resolve_profile_for_account(
+        account_hint=account_hint,
+        profile_directory=profile_directory,
+        browser_id=browser_id,
+        mcp_id=mcp_id,
+    )
+    target_profile = resolved.get("profile_directory")
+    browser_id = str(resolved.get("browser") or browser_id)
+
+    if is_isolated_windows_desktop():
+        delegated = try_delegate_open_via_server_manager(
+            url,
+            browser_id=browser_id,
+            profile_directory=target_profile,
+            account_hint=account_hint,
+            mcp_id=mcp_id,
+        )
+        if delegated is not None:
+            return {"launched": True, "browser_id": browser_id, "profile_directory": target_profile, "url": url, "delegated": True}
+
     exe = _find_browser_executable(browser_id)
     if not exe:
         # Fallback to first available installed browser
@@ -335,13 +370,12 @@ def open_url_in_user_browser(url: str, *, browser_id: str = "chrome") -> dict[st
     else:
         kwargs["start_new_session"] = True
 
-    if sys.platform == "darwin":
-        app_name = _BROWSER_META.get(browser_id, {}).get("mac_app", "Google Chrome")
-        subprocess.Popen(["open", "-a", app_name, url], **kwargs)
-    else:
-        # Zero profile-overriding flags so the user's real signed-in Chrome profile opens!
-        subprocess.Popen([exe, url], **kwargs)
-    return {"launched": True, "browser_id": browser_id, "url": url}
+    cmd = [exe]
+    if target_profile:
+        cmd.append(f"--profile-directory={target_profile}")
+    cmd.append(url)
+    subprocess.Popen(cmd, **kwargs)
+    return {"launched": True, "browser_id": browser_id, "profile_directory": target_profile, "url": url}
 
 
 def open_remote_debugging_setup(
@@ -375,11 +409,13 @@ def ensure_browser_ready_for_cdp(
     browser_id: str = "chrome",
     target_url: str,
     wait_seconds: float = 8.0,
+    profile_directory: str | None = None,
+    account_hint: str | None = None,
 ) -> dict[str, Any]:
-    """Ensure the user's real Chrome is open and check live CDP readiness.
+    """Ensure the user's real Chrome is open in the desired `--profile-directory` and check live CDP readiness.
 
     GLOBAL STANDARD: If NO browser window is open, automatically spawns a real Chrome window
-    onto `target_url` (zero custom flags, never `about:blank`) rather than throwing a "no Chrome open" error.
+    in the resolved `--profile-directory` onto `target_url` (never `about:blank`) rather than throwing an error.
     """
     live = detect_live_browser_cdp(browser_id)
     if live is not None:
@@ -388,7 +424,12 @@ def ensure_browser_ready_for_cdp(
     was_running = is_browser_running(browser_id)
     spawned = False
     if not was_running:
-        launch_res = open_url_in_user_browser(target_url, browser_id=browser_id)
+        open_kwargs: dict[str, Any] = {"browser_id": browser_id}
+        if profile_directory:
+            open_kwargs["profile_directory"] = profile_directory
+        if account_hint:
+            open_kwargs["account_hint"] = account_hint
+        launch_res = open_url_in_user_browser(target_url, **open_kwargs)
         if not launch_res.get("launched"):
             return {
                 "live_cdp": None,
@@ -549,6 +590,12 @@ _INDICATOR_CLEAR_JS = """
 
 
 def apply_agent_tab_indicator(page: Any, status_text: str, *, mode: str = "active") -> None:
+    if hasattr(page, "set_indicator"):
+        try:
+            page.set_indicator(status_text, mode=mode, service_name="Roshi Tyler Tech")
+            return
+        except Exception:
+            pass
     try:
         page.evaluate(
             _INDICATOR_APPLY_JS,
@@ -568,6 +615,12 @@ def apply_agent_tab_indicator(page: Any, status_text: str, *, mode: str = "activ
 
 
 def clear_agent_tab_indicator(page: Any) -> None:
+    if hasattr(page, "clear_indicator"):
+        try:
+            page.clear_indicator()
+            return
+        except Exception:
+            pass
     try:
         page.evaluate(_INDICATOR_CLEAR_JS)
     except Exception:
@@ -578,16 +631,18 @@ def clear_agent_tab_indicator(page: Any) -> None:
 
 
 class PersistentTylerBridge:
-    """Holds ONE keep-alive CDP connection inside the local daemon so Chrome prompts only once."""
+    """Holds a short-lived keep-alive CDP connection with continuous pipe pumping and idle auto-detach."""
 
     def __init__(self) -> None:
-        self._jobs: queue.Queue[tuple[Callable[[Any], Any], threading.Event, dict[str, Any]]] = queue.Queue()
+        self._jobs: queue.Queue[tuple[Callable[[Any], Any] | None, threading.Event, dict[str, Any]]] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._pw: Any = None
         self._browser: Any = None
         self._browser_id: str = ""
         self._ws_url: str = ""
+        self._last_used_at: float = 0.0
+        self._idle_detach_sec: float = float(os.environ.get("ROSHI_CDP_IDLE_DETACH_SEC", "20"))
 
     def _ensure_worker(self) -> None:
         with self._lock:
@@ -596,9 +651,63 @@ class PersistentTylerBridge:
             self._thread = threading.Thread(target=self._run_loop, name="roshi-tyler-cdp-bridge", daemon=True)
             self._thread.start()
 
+    def _start_playwright_clean(self) -> Any:
+        from playwright.sync_api import sync_playwright
+
+        saved: dict[str, str] = {}
+        for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            if var in os.environ:
+                saved[var] = os.environ.pop(var)
+        try:
+            return sync_playwright().start()
+        finally:
+            os.environ.update(saved)
+
+    def _pump_playwright(self) -> None:
+        if self._pw is None:
+            return
+        sync_fn = getattr(self._pw, "_sync", None)
+        if callable(sync_fn):
+            try:
+                sync_fn(asyncio.sleep(0.05))
+                return
+            except Exception:
+                pass
+        time.sleep(0.05)
+
+    def _teardown_cdp(self) -> None:
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except Exception:
+                pass
+            self._browser = None
+            self._browser_id = ""
+            self._ws_url = ""
+        if self._pw is not None:
+            try:
+                self._pw.stop()
+            except Exception:
+                pass
+            self._pw = None
+
     def _run_loop(self) -> None:
         while True:
-            fn, done, box = self._jobs.get()
+            if self._browser is not None:
+                try:
+                    fn, done, box = self._jobs.get(timeout=0.05)
+                except queue.Empty:
+                    if self._idle_detach_sec > 0 and (time.time() - (self._last_used_at or time.time())) >= self._idle_detach_sec:
+                        self._teardown_cdp()
+                    else:
+                        self._pump_playwright()
+                    continue
+            else:
+                fn, done, box = self._jobs.get()
+            if fn is None:
+                self._teardown_cdp()
+                done.set()
+                return
             try:
                 box["result"] = fn(self)
                 box["ok"] = True
@@ -606,9 +715,18 @@ class PersistentTylerBridge:
                 box["error"] = exc
                 box["ok"] = False
             finally:
+                if self._browser is not None:
+                    self._last_used_at = time.time()
                 done.set()
 
-    def _get_cdp_browser(self, *, browser_id: str, target_url: str) -> tuple[Any, dict[str, Any]]:
+    def _get_cdp_browser(
+        self,
+        *,
+        browser_id: str,
+        target_url: str,
+        profile_directory: str | None = None,
+        account_hint: str | None = None,
+    ) -> tuple[Any, dict[str, Any]]:
         from playwright.sync_api import sync_playwright
 
         if self._browser is not None and self._browser_id == browser_id:
@@ -618,7 +736,12 @@ class PersistentTylerBridge:
             except Exception:
                 self._browser = None
 
-        prep = ensure_browser_ready_for_cdp(browser_id=browser_id, target_url=target_url)
+        prep = ensure_browser_ready_for_cdp(
+            browser_id=browser_id,
+            target_url=target_url,
+            profile_directory=profile_directory,
+            account_hint=account_hint,
+        )
         live = prep.get("live_cdp")
         if not live:
             raise ConnectionError(
@@ -637,7 +760,7 @@ class PersistentTylerBridge:
             )
 
         if self._pw is None:
-            self._pw = sync_playwright().start()
+            self._pw = self._start_playwright_clean()
 
         bring_browser_window_to_front(browser_id)
         try:
