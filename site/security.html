@@ -21,16 +21,18 @@
     </div>
   </nav>
   <main>
-    <h1>Credential Vault, CLI-Lockable Policy &amp; Local Hosting</h1>
+    <h1>TWiN's Bridge Auth, Encrypted Vault, Intranet mDNS &amp; Policy Lock</h1>
     <ul>
+      <li><strong>TWiN's Bridge Zero-Prompt Priority:</strong> Automatically discovers signed-in browser profiles across Chrome, Edge, and Brave and silently hydrates OWIN/JWT session cookies via TWiN's Bridge with a <strong>20s cold-wake</strong> and <strong>SSE health check</strong>. When TWiN's Bridge is installed, silent fallback to Chrome CDP prompts is strictly blocked.</li>
+      <li><strong>Non-Freezing Live Browser &amp; OWIN Detection:</strong> Uses OWIN cookie-first <code>/user/current</code> checks, multi-tab polling, Playwright sync-loop pumping, and idle CDP auto-detach so Chrome never freezes during interactive portal sign-in.</li>
       <li><strong>Encrypted at Rest:</strong> Credentials, OWIN cookies, and JWTs are encrypted with Windows DPAPI (Windows) or PBKDF2-HMAC-SHA256 + <code>0600</code> keyfile (macOS/Linux) under <code>~/.roshi-tyler-tech-mcp/</code>.</li>
-      <li><strong>CLI-Lockable Filing Policy:</strong> Run <code>roshi-tyler-tech-cli policy draft-only-on &amp;&amp; roshi-tyler-tech-cli policy lock</code> so no AI agent can ever submit a paid court filing or raise fee caps.</li>
+      <li><strong>CLI-Lockable Filing Policy &amp; Fee Caps:</strong> Run <code>roshi-tyler-tech-cli policy draft-only-on &amp;&amp; roshi-tyler-tech-cli policy lock</code> so no AI agent can ever submit a paid court filing or raise <code>max_envelope_fee_usd</code>.</li>
       <li><strong>Zero CAPTCHA Bypass:</strong> Interactive browser sign-in lets you complete WS-Fed, Okta, MFA, and reCAPTCHA directly.</li>
-      <li><strong>Local-Only by Default:</strong> Dashboard listens strictly on loopback behind <code>https://roshi.tyler.local/</code>. Opt-in Intranet (LAN) mode enforces mandatory <code>rsh_...</code> Bearer token authentication.</li>
+      <li><strong>Local-Only Default &amp; Rule 16 Intranet Sharing:</strong> Dashboard serves canonically at <code>https://roshi.tyler.local/</code> (<code>local_only</code> by default). Opt-in Intranet mode enforces Bearer auth + HttpOnly cookie pairing with a <strong>100% offline QR code</strong>, port-free single-label mDNS (<code>&lt;machine&gt;-roshi-tyler.local</code>) with mDNS/IP toggle, LAN <code>/trust</code> CA bootstrap, unknown-host <code>404</code>, and open-port fallback.</li>
     </ul>
   </main>
   <footer>
-    <strong>100% Local-First Software</strong> — runs locally on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
+    <strong>100% Local-First Software · v0.1.1</strong> — runs locally at <code>https://roshi.tyler.local/</code> on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
     <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
   </footer>
 </body>

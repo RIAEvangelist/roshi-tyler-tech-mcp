@@ -23,7 +23,7 @@
   <main>
     <h1>Clerk Rejection Monitoring, Local OCR &amp; Decisions Search</h1>
     <h2>Real-Time Docket Sync &amp; Conformed Vault</h2>
-    <p><code>sync_docket</code> polls <code>/OfsEfsp/api/filinghistory/filing/history</code> and <code>/api/envelope/details</code>, records append-only status history across all 10 Tyler statuses, captures exact <strong>Reviewer Comments</strong> (<code>rejectReason</code>), tracks eService delivery/open timestamps, and archives both <strong>File-Stamped</strong> conformed copies and <strong>Original</strong> uploads with SHA-256 checksums under <code>~/RoshiTylerTech/</code>.</p>
+    <p><code>sync_docket</code> polls <code>/OfsEfsp/api/filinghistory/filing/history</code> and <code>/api/envelope/details</code> with live Accounts &amp; Sync progress updates in the <code>https://roshi.tyler.local/</code> dashboard, maps all Tyler <code>FilingStatus</code> enums cleanly, records append-only status history, captures exact <strong>Reviewer Comments</strong> (<code>rejectReason</code>), tracks eService delivery/open timestamps, and downloads both <strong>File-Stamped</strong> conformed PDFs and <strong>Original</strong> uploads with SHA-256 checksums under <code>~/RoshiTylerTech/</code>.</p>
 
     <h2>Resource-Safe Court PDF-to-Markdown OCR</h2>
     <p><code>download_and_convert_docket</code> and <code>convert_court_pdf</code> convert scanned and native court PDFs into clean, searchable Markdown with court stamp extraction, Judicial Council checkbox detection, and page-level FTS5 indexing — governed by OS CPU affinity, verified ONNXRuntime thread/spin caps, RAM headroom gates, and <code>gentle</code> / <code>balanced</code> / <code>max</code> profiles.</p>
@@ -32,7 +32,7 @@
     <p><code>decisions_search_documents</code> searches every OCR'd court filing page using self-hosted open-weight Decision models via <strong>Roshi Model Manager</strong> (<code>https://roshi.models.local/</code>), <code>llama.cpp</code> (<code>/v1/systemone</code>), <code>vLLM</code>, <code>Ollama</code>, or zero-model BM25 fallback — with zero cloud API fees and zero document egress.</p>
   </main>
   <footer>
-    <strong>100% Local-First Software</strong> — runs locally on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
+    <strong>100% Local-First Software · v0.1.1</strong> — runs locally at <code>https://roshi.tyler.local/</code> on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
     <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
   </footer>
 </body>
