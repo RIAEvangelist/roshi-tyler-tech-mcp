@@ -234,7 +234,7 @@ class TylerTechClient:
                             self.profile.dashboard_url,
                             account_hint=self.profile.email or self.alias,
                             mcp_id="roshi-tyler-tech-mcp",
-                            wake_if_closed=False,
+                            wake_if_closed=True,
                         )
                         is not None
                     )

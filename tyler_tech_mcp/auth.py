@@ -747,6 +747,7 @@ class AccountStore:
             try:
                 from .twin_bridge_client import (
                     TwinBridgeClient,
+                    TwinBridgeInstalledButUnavailableError,
                     TwinBridgeUnavailableError,
                     build_httpx_cookies,
                     ensure_twin_bridge_session,
@@ -758,13 +759,14 @@ class AccountStore:
                     browser_id=eff_browser,
                     account_hint=tb_hint,
                     mcp_id="roshi-tyler-tech-mcp",
-                    wake_if_closed=not headless,
+                    wake_if_closed=True,
+                    raise_if_installed=True,
                 )
                 if tb_sess is not None:
                     tb_client = TwinBridgeClient(
                         mcp_id="roshi-tyler-tech-mcp",
                         session_id=str(tb_sess.get("session_id") or ""),
-                        browser_id=str(tb_sess.get("browser_id") or eff_browser),
+                        browser_id=str(tb_sess.get("browser") or tb_sess.get("browser_id") or eff_browser),
                         profile_directory=str(tb_sess.get("profile_directory") or ""),
                         account_hint=tb_hint,
                     )
@@ -877,6 +879,8 @@ class AccountStore:
                                     tb_page.close()
                                 except Exception:
                                     pass
+            except TwinBridgeInstalledButUnavailableError:
+                raise
             except Exception:
                 pass
 
