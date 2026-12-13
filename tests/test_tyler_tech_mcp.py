@@ -600,3 +600,58 @@ def test_integer_filing_status_enums_and_async_connect_state(monkeypatch: pytest
     assert len(docs) == 2
     assert docs[0]["is_stamped"] is True and docs[0]["download_payload"] == "hash-stamped-abc"
     assert docs[1]["is_stamped"] is False and docs[1]["download_payload"] == "hash-orig-xyz"
+
+
+def test_tyler_twin_bridge_silent_hydration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    import tyler_tech_mcp.twin_bridge_client as tb_mod
+
+    store = AccountStore(config_dir=tmp_path / "cfg")
+    monkeypatch.setattr(
+        tb_mod,
+        "ensure_twin_bridge_session",
+        lambda url, **kw: {"session_id": "sess-tyler", "browser_id": "chrome", "profile_directory": "Default"},
+    )
+
+    class _FakeBridgeClient:
+        def __init__(self, **kw: object) -> None:
+            self.kw = kw
+
+        def get_cookies(self, **kw: object) -> list[dict[str, object]]:
+            return [{"name": ".AspNet.Cookies", "value": "owin-tok", "domain": ".tylertech.cloud", "path": "/", "secure": True}]
+
+    class _FakeResp:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self.status_code = 200
+            self._payload = payload
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class _FakeHttpxClient:
+        def __init__(self, **kw: object) -> None:
+            pass
+
+        def __enter__(self) -> "_FakeHttpxClient":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeResp:
+            if url.endswith("/auth/claims"):
+                return _FakeResp({"jwt": "jwt-123", "efspSession": "sess-abc"})
+            if url.endswith("/user/current"):
+                return _FakeResp({"data": {"userID": "u-1", "email": "jane.doe@example.com", "firstName": "Jane", "lastName": "Doe"}})
+            if url.endswith("/firmdetails/get"):
+                return _FakeResp({"data": {"firmID": "f-1", "firmName": "Example Legal"}})
+            return _FakeResp({})
+
+    monkeypatch.setattr(tb_mod, "TwinBridgeClient", _FakeBridgeClient)
+    monkeypatch.setattr(httpx, "Client", _FakeHttpxClient)
+
+    res = store.login_via_browser(alias="jane", portal="california", headless=True, use_stored_credentials=False)
+    assert res["authenticated"] is True
+    assert res["browser_mode"] == "twin_bridge_silent"
+    assert res["account"]["email"] == "jane.doe@example.com"
+    assert res["cookie_count"] >= 1

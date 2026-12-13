@@ -223,12 +223,29 @@ class TylerTechClient:
         if self._is_auth_redirect(resp):
             if allow_retry and self._refresh_jwt_from_claims():
                 return self._request_json(method, path, params=params, json_body=json_body, allow_retry=False)
-            if allow_retry and self.auto_refresh and self.store.load_credentials(self.alias):
+            has_creds = bool(self.store.load_credentials(self.alias))
+            can_tb = False
+            if allow_retry and self.auto_refresh and not has_creds:
+                try:
+                    from .twin_bridge_client import ensure_twin_bridge_session
+
+                    can_tb = (
+                        ensure_twin_bridge_session(
+                            self.profile.dashboard_url,
+                            account_hint=self.profile.email or self.alias,
+                            mcp_id="roshi-tyler-tech-mcp",
+                            wake_if_closed=False,
+                        )
+                        is not None
+                    )
+                except Exception:
+                    can_tb = False
+            if allow_retry and self.auto_refresh and (has_creds or can_tb):
                 with account_wizard_lock(self.alias):
                     login_res = self.store.login_via_browser(
                         self.alias,
                         headless=True,
-                        use_stored_credentials=True,
+                        use_stored_credentials=has_creds,
                         timeout_seconds=45,
                     )
                 if login_res.get("authenticated"):

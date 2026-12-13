@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roshi-tyler-tech-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Roshi's Tyler Tech MCP — Multi-state Tyler Technologies Odyssey File & Serve (OfsEfsp) court eFiling, eService, clerk rejection monitoring, service contacts, templates, fee waivers, SHA-256 conformed-copy vault, local PDF OCR, and calibrated Decisions search MCP server, CLI, and localhost dashboard for Hermes, Antigravity, Claude Code, Codex, and open-source AI agents."
 readme = "README.md"
 license = "MIT"

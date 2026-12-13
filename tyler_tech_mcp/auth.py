@@ -526,6 +526,14 @@ class AccountStore:
             Sending an unrequested `Authorization: Bearer <jwt>` header can trigger HTTP 401 on WS-Fed OWIN portals,
             so we ALWAYS probe `/user/current` with cookies first and only fall back to Bearer JWT if needed.
             """
+            if hasattr(page, "scripting_action"):
+                try:
+                    res = page.scripting_action("tyler_probe_session", {"api_base": target_api})
+                    if isinstance(res, dict) and res.get("_authenticated") is True and res.get("user"):
+                        return res
+                    return None
+                except Exception:
+                    pass
             try:
                 res = page.evaluate(
                     """async (apiBase) => {
@@ -734,8 +742,144 @@ class AccountStore:
                 clear_agent_tab_indicator(active_page)
             return res
 
-        # --- Primary Path: Live User Chrome Profile via Persistent Single-Approval CDP Bridge ---
+        # --- Primary Path: TWiN's Bridge MV3 Extension (silent cookie hydration first, then live tab), then CDP ---
         if (mode or "live").strip().lower() != "dedicated":
+            try:
+                from .twin_bridge_client import (
+                    TwinBridgeClient,
+                    TwinBridgeUnavailableError,
+                    build_httpx_cookies,
+                    ensure_twin_bridge_session,
+                )
+
+                tb_hint = (existing.email if existing and existing.email else "") or slug
+                tb_sess = ensure_twin_bridge_session(
+                    target_dashboard,
+                    browser_id=eff_browser,
+                    account_hint=tb_hint,
+                    mcp_id="roshi-tyler-tech-mcp",
+                    wake_if_closed=not headless,
+                )
+                if tb_sess is not None:
+                    tb_client = TwinBridgeClient(
+                        mcp_id="roshi-tyler-tech-mcp",
+                        session_id=str(tb_sess.get("session_id") or ""),
+                        browser_id=str(tb_sess.get("browser_id") or eff_browser),
+                        profile_directory=str(tb_sess.get("profile_directory") or ""),
+                        account_hint=tb_hint,
+                    )
+                    try:
+                        tb_cookies = tb_client.get_cookies(
+                            domains=[target_host, "tylertech.cloud", "tylerhost.net", "odysseyfileandserve.com"],
+                        )
+                    except TwinBridgeUnavailableError:
+                        tb_cookies = []
+                    if tb_cookies:
+                        try:
+                            import httpx
+
+                            def _has_user_identity(u_body: Any) -> bool:
+                                if not isinstance(u_body, dict):
+                                    return False
+                                d = u_body.get("data") if isinstance(u_body.get("data"), dict) else u_body
+                                if not isinstance(d, dict):
+                                    return False
+                                return bool(d.get("userID") or d.get("userId") or d.get("email") or d.get("Email") or d.get("userName"))
+
+                            jar = build_httpx_cookies(tb_cookies)
+                            with httpx.Client(
+                                cookies=jar,
+                                timeout=12.0,
+                                follow_redirects=True,
+                                headers={
+                                    "Accept": "application/json",
+                                    "User-Agent": (
+                                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                        "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+                                    ),
+                                },
+                            ) as hc:
+                                def _get_json(p: str, jwt_tok: str = "") -> dict[str, Any] | None:
+                                    hdrs = {"Accept": "application/json"}
+                                    if jwt_tok:
+                                        hdrs["Authorization"] = f"Bearer {jwt_tok}"
+                                    r = hc.get(f"{target_api}/{p.lstrip('/')}", headers=hdrs)
+                                    if r.status_code != 200:
+                                        return None
+                                    try:
+                                        body = r.json()
+                                        return body if isinstance(body, dict) else None
+                                    except Exception:
+                                        return None
+
+                                claims_body = _get_json("/auth/claims") or {}
+                                jwt_tok = str(claims_body.get("jwt") or "").strip()
+                                active_jwt = ""
+                                user_body = _get_json("/user/current")
+                                if not _has_user_identity(user_body) and jwt_tok:
+                                    bearer_user = _get_json("/user/current", jwt_tok)
+                                    if _has_user_identity(bearer_user):
+                                        user_body = bearer_user
+                                        active_jwt = jwt_tok
+                                if _has_user_identity(user_body):
+                                    verified_silent = {
+                                        "claims": claims_body,
+                                        "user": user_body,
+                                        "firm": _get_json("/firmdetails/get", active_jwt),
+                                        "readiness": _get_json("/dashboard/readiness", active_jwt),
+                                        "research": _get_json("/siteconfig/researchsite/", active_jwt),
+                                        "authConfig": _get_json("/auth/config", active_jwt),
+                                    }
+
+                                    class _SilentCookieCtx:
+                                        @staticmethod
+                                        def cookies() -> list[dict[str, Any]]:
+                                            return list(tb_cookies)
+
+                                    return _persist_verified(
+                                        _SilentCookieCtx(),
+                                        verified_silent,
+                                        {
+                                            "browser_mode": "twin_bridge_silent",
+                                            "browser_id": str(tb_sess.get("browser_id") or eff_browser),
+                                            "profile_directory": str(tb_sess.get("profile_directory") or ""),
+                                        },
+                                    )
+                        except Exception:
+                            pass
+
+                    if not headless:
+                        tb_ctx, tb_page, opened_new_tab = tb_client.open_context_and_page(
+                            target_dashboard,
+                            match_prefixes=[preset.origin],
+                            activate=True,
+                            service_name="Roshi Tyler Tech",
+                            status_text=f"Checking {preset.name} session…",
+                        )
+                        try:
+                            res = _wait_and_capture(
+                                tb_page,
+                                tb_ctx,
+                                {
+                                    "browser_mode": "twin_bridge",
+                                    "browser_id": str(tb_sess.get("browser_id") or eff_browser),
+                                    "profile_directory": str(tb_sess.get("profile_directory") or ""),
+                                },
+                            )
+                            return res
+                        finally:
+                            try:
+                                clear_agent_tab_indicator(tb_page)
+                            except Exception:
+                                pass
+                            if opened_new_tab:
+                                try:
+                                    tb_page.close()
+                                except Exception:
+                                    pass
+            except Exception:
+                pass
+
             bridge = get_tyler_cdp_bridge()
 
             def _job(b: Any) -> dict[str, Any]:
