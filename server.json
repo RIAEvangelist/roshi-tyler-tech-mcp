@@ -3,7 +3,7 @@
   "name": "io.github.RIAEvangelist/roshi-tyler-tech-mcp",
   "title": "Roshi's Tyler Tech MCP",
   "description": "Multi-state Tyler Tech Odyssey File & Serve eFiling, clerk monitor, OCR & conformed vault MCP.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "websiteUrl": "https://riaevangelist.github.io/roshi-tyler-tech-mcp/",
   "repository": {
     "url": "https://github.com/RIAEvangelist/roshi-tyler-tech-mcp",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "roshi-tyler-tech-mcp",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "transport": {
         "type": "stdio"
       }

@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.1.0-d4a853?style=flat-square" alt="Version v0.1.0" />
+  <img src="https://img.shields.io/badge/version-v0.1.3-d4a853?style=flat-square" alt="Version v0.1.3" />
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-38bdf8?style=flat-square" alt="Python >=3.10" />
   <img src="https://img.shields.io/badge/MCP-2.x%20stdio%20%2B%20HTTP-0ea5e9?style=flat-square" alt="MCP 2.x stdio + HTTP" />
   <img src="https://img.shields.io/badge/hosts-Hermes%20%7C%20Antigravity%20%7C%20Claude%20%7C%20Codex%20%7C%20VS%20Code-1e293b?style=flat-square" alt="Hermes | Antigravity | Claude | Codex | VS Code" />
@@ -44,7 +44,7 @@
   &nbsp;&middot;&nbsp;
   <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a>
+  <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.RIAEvangelist/roshi-tyler-tech-mcp">Official MCP Registry</a>
   &nbsp;&middot;&nbsp;
   <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
 </p>
