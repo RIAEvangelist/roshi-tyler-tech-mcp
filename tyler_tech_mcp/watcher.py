@@ -13,8 +13,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import secrets
+import time
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,21 @@ from .config import DEFAULT_CONFIG_DIR, URGENT_STATUSES, ensure_private_dir, tig
 from .policy import PolicyStore
 from .roshi_ecosystem import get_local_opener, notify_speech_daemon, publish_agent_board_event
 from .vault import DocketVault
+from .watch_delta import (
+    atomic_write_json,
+    build_envelope_summary_tuple,
+    build_probe_response,
+    compute_item_delta_hash,
+    default_delta_snapshot_path,
+    diff_delta_snapshots,
+    load_delta_snapshots,
+    maybe_register_emissary_cadence,
+    maybe_star_conversation,
+    normalize_scalar,
+    rollback_failed_snapshot_ids,
+    save_delta_snapshots,
+    should_unstar_for_rule,
+)
 
 
 def _now_iso() -> str:
@@ -57,6 +73,23 @@ class WatchRule:
     notify_speech: bool = False
     webhook_url: str = ""
     created_at: str = field(default_factory=_now_iso)
+    cadence: dict[str, Any] = field(default_factory=dict)
+    auto_star: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, item: dict[str, Any]) -> "WatchRule":
+        data = dict(item)
+        if "autoStar" in data and "auto_star" not in data:
+            data["auto_star"] = data.pop("autoStar")
+        else:
+            data.pop("autoStar", None)
+        known = {f.name for f in fields(cls)}
+        filtered = {k: v for k, v in data.items() if k in known}
+        if not isinstance(filtered.get("cadence"), dict):
+            filtered["cadence"] = {}
+        if not isinstance(filtered.get("auto_star"), dict):
+            filtered["auto_star"] = {}
+        return cls(**filtered)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -75,6 +108,8 @@ class WatchRule:
             "notify_speech": self.notify_speech,
             "webhook_url": self.webhook_url,
             "created_at": self.created_at,
+            "cadence": dict(self.cadence) if isinstance(self.cadence, dict) else {},
+            "autoStar": dict(self.auto_star) if isinstance(self.auto_star, dict) else {},
         }
 
     def matches_envelope(self, env: dict[str, Any], account_alias: str) -> bool:
@@ -95,51 +130,129 @@ class WatchRuleStore:
     def __init__(self, config_dir: Path | None = None) -> None:
         self.config_dir = Path(config_dir or DEFAULT_CONFIG_DIR)
         self.path = self.config_dir / "watch_rules.json"
+        self.last_auto_unstar: dict[str, Any] | None = None
 
     def list_rules(self) -> list[WatchRule]:
         if not self.path.exists():
             return []
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-            return [WatchRule(**item) for item in raw.get("rules", [])]
+            rows = raw.get("rules", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            return [WatchRule.from_dict(item) for item in rows if isinstance(item, dict)]
         except Exception:
             return []
 
     def _save_rules(self, rules: list[WatchRule]) -> None:
         ensure_private_dir(self.config_dir)
-        self.path.write_text(
-            json.dumps({"rules": [r.to_dict() for r in rules]}, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        atomic_write_json(self.path, {"rules": [r.to_dict() for r in rules]}, indent=2, ensure_ascii=False, mode=0o600)
         tighten_file_permissions(self.path)
 
     def add_rule(self, **kwargs: Any) -> WatchRule:
         rules = self.list_rules()
         rid = kwargs.pop("rule_id", None) or f"wr_{secrets.token_hex(4)}"
-        rule = WatchRule(rule_id=rid, **kwargs)
+        cadence_spec = kwargs.pop("cadence", False)
+        auto_star_flag = kwargs.pop("auto_star", False)
+        conversation_id = kwargs.pop("conversation_id", None)
+        kwargs.pop("autoStar", None)
+
+        rule_name = str(kwargs.get("name") or "")
+        account = str(kwargs.get("account") or "")
+        portal_filter = str(kwargs.get("portal_filter") or "")
+        case_filter = str(kwargs.get("case_number_filter") or "")
+
+        cadence_meta: dict[str, Any] = {}
+        if isinstance(cadence_spec, dict) and cadence_spec.get("registered") is not None and "requested" in cadence_spec:
+            cadence_meta = dict(cadence_spec)
+        elif cadence_spec:
+            cadence_meta = maybe_register_emissary_cadence(
+                cadence_spec,
+                account=account,
+                portal=portal_filter,
+                case_number=case_filter,
+                rule_name=rule_name,
+            )
+
+        star_meta: dict[str, Any] = {}
+        if isinstance(auto_star_flag, dict):
+            star_meta = dict(auto_star_flag)
+        elif auto_star_flag:
+            s_res = maybe_star_conversation(conversation_id, starred=True)
+            star_meta = {
+                "enabled": True,
+                "conversationId": str(s_res.get("conversation_id") or conversation_id or ""),
+                "status": str(s_res.get("status") or ""),
+                "wasAlreadyStarred": bool(s_res.get("was_already_starred", False)),
+                "autoStarred": bool(s_res.get("changed", False)),
+            }
+
+        rule = WatchRule(rule_id=rid, cadence=cadence_meta, auto_star=star_meta, **kwargs)
         rules.append(rule)
         self._save_rules(rules)
         return rule
 
-    def remove_rule(self, rule_id: str) -> bool:
+    def remove_rule_with_meta(self, rule_id: str) -> dict[str, Any]:
         rules = self.list_rules()
-        kept = [r for r in rules if r.rule_id != rule_id]
-        if len(kept) == len(rules):
-            return False
+        kept: list[WatchRule] = []
+        removed: WatchRule | None = None
+        for r in rules:
+            if removed is None and r.rule_id == rule_id:
+                removed = r
+            else:
+                kept.append(r)
+        if removed is None:
+            self.last_auto_unstar = None
+            return {"removed": False, "rule_id": rule_id}
+        unstar_cid = should_unstar_for_rule(kept, removed)
         self._save_rules(kept)
-        return True
+        unstar_res = maybe_star_conversation(unstar_cid, starred=False) if unstar_cid else None
+        self.last_auto_unstar = unstar_res
+        out: dict[str, Any] = {"removed": True, "rule_id": rule_id, "rule": removed.to_dict()}
+        if unstar_res is not None:
+            out["auto_unstar"] = unstar_res
+        return out
+
+    def remove_rule(self, rule_id: str) -> bool:
+        return bool(self.remove_rule_with_meta(rule_id)["removed"])
 
     def set_enabled(self, rule_id: str, enabled: bool) -> WatchRule | None:
         rules = self.list_rules()
-        found = None
+        found: WatchRule | None = None
+        unstar_cid = ""
+        restar_cid = ""
         for r in rules:
             if r.rule_id == rule_id:
                 r.enabled = bool(enabled)
                 found = r
+                if not r.enabled:
+                    unstar_cid = should_unstar_for_rule(rules, r)
+                else:
+                    meta = r.auto_star if isinstance(r.auto_star, dict) else {}
+                    if meta.get("enabled") and meta.get("conversationId"):
+                        restar_cid = str(meta["conversationId"])
                 break
-        if found is not None:
+        if found is None:
+            return None
+        self._save_rules(rules)
+        if unstar_cid:
+            u_res = maybe_star_conversation(unstar_cid, starred=False)
+            self.last_auto_unstar = u_res
+            if u_res.get("status") == "unstarred":
+                found.auto_star["status"] = "unstarred"
+                found.auto_star["autoStarred"] = False
+            else:
+                found.auto_star["lastUnstarStatus"] = str(u_res.get("status") or "")
             self._save_rules(rules)
+        elif restar_cid:
+            s_res = maybe_star_conversation(restar_cid, starred=True)
+            if s_res.get("status") == "starred":
+                found.auto_star["status"] = "starred"
+                found.auto_star["wasAlreadyStarred"] = bool(s_res.get("was_already_starred", False))
+                found.auto_star["autoStarred"] = bool(s_res.get("changed", False))
+                self._save_rules(rules)
         return found
+
+    def toggle_rule(self, rule_id: str, enabled: bool) -> WatchRule | None:
+        return self.set_enabled(rule_id, enabled)
 
 
 def _post_webhook(url: str, payload: dict[str, Any]) -> bool:
@@ -154,6 +267,166 @@ def _post_webhook(url: str, payload: dict[str, Any]) -> bool:
             return 200 <= resp.status < 300
     except Exception:
         return False
+
+
+def delta_probe_envelopes(
+    *,
+    store: AccountStore,
+    vault: DocketVault,
+    policy_store: PolicyStore,
+    rule_store: WatchRuleStore,
+    account: str = "",
+    case_number: str = "",
+    portal: str = "",
+    page_size: int = 50,
+    max_pages: int = 1,
+    force_all: bool = False,
+    fetch_details_for_changed: bool = False,
+    snapshot_path: Path | str | None = None,
+    client: TylerTechClient | None = None,
+) -> dict[str, Any]:
+    """Run a strictly read-only, cheap SHA-256 delta probe over Tyler Tech envelope summaries.
+
+    Issues lightweight `get_filing_history` page call(s), hashes each envelope's summary tuple,
+    skips expensive `get_envelope_details`, document downloads, and extras for unchanged envelopes,
+    and returns an Emissary-compatible probe payload.
+    """
+    t0 = time.monotonic()
+    alias = account or store.get_default_alias()
+    prof = store.get_account(alias)
+    eff_portal = portal.strip() or prof.portal_code
+    policy = policy_store.load()
+    policy.assert_allowed(account=prof.alias, portal=eff_portal)
+
+    snap_path = (
+        Path(snapshot_path)
+        if snapshot_path
+        else default_delta_snapshot_path(rule_store.config_dir, prof.alias, eff_portal)
+    )
+    prev_snaps = load_delta_snapshots(snap_path)
+    errors: list[str] = []
+
+    def _run_with_client(active_client: TylerTechClient) -> dict[str, Any]:
+        envelopes: list[dict[str, Any]] = []
+        try:
+            for page_num in range(1, max(1, int(max_pages)) + 1):
+                hist = active_client.get_filing_history(
+                    page=page_num,
+                    page_size=page_size,
+                    case_number=case_number,
+                )
+                page_rows = list(hist.get("envelopes") or [])
+                envelopes.extend(page_rows)
+                if len(page_rows) < page_size:
+                    break
+        except Exception as exc:
+            return build_probe_response(
+                account=prof.alias,
+                portal=eff_portal,
+                elapsed_seconds=time.monotonic() - t0,
+                checked_ids=[],
+                skipped_ids=[],
+                changed_ids=[],
+                unseen_incoming=[],
+                unseen_ids=[],
+                full_sweep=force_all,
+                snapshot_path=snap_path,
+                errors=[f"filing_history: {exc}"],
+            )
+
+        case_filter = case_number.strip().lower()
+        allowed_items: list[dict[str, Any]] = []
+        for env in envelopes:
+            eid = str(env.get("envelope_id") or "")
+            cn = str(env.get("case_number") or "")
+            if not eid:
+                continue
+            if case_filter and case_filter not in cn.lower():
+                continue
+            if policy.is_ignored(account=prof.alias, portal=eff_portal, case_number=cn, envelope_id=eid):
+                continue
+            allowed_items.append(env)
+
+        changed_items, skipped_items, next_snaps, meta = diff_delta_snapshots(
+            prev_snaps,
+            allowed_items,
+            key_fn=lambda e: str(e.get("envelope_id") or ""),
+            hash_fn=lambda e: compute_item_delta_hash(build_envelope_summary_tuple(e)),
+            status_fn=lambda e: normalize_scalar(e.get("status")),
+            updated_at_fn=lambda e: normalize_scalar(e.get("submission_date") or e.get("created_at")),
+            force_all=force_all,
+        )
+
+        unseen_incoming: list[dict[str, Any]] = []
+        unseen_ids: list[str] = []
+        failed_detail_ids: list[str] = []
+
+        for item in changed_items:
+            eid = str(item["_delta_id"])
+            cn = str(item.get("case_number") or "")
+            status_now = str(item.get("status") or "")
+            prev_status = str(item.get("_previous_status") or "")
+            reason = str(item.get("_delta_reason") or "changed")
+            updated_at = normalize_scalar(item.get("submission_date") or item.get("created_at"))
+            reject_note = str(item.get("reject_reason") or "")
+
+            if fetch_details_for_changed:
+                try:
+                    det = active_client.get_envelope_details(eid, envelope_key=str(item.get("envelope_key") or ""))
+                    status_now = str(det.get("status") or status_now)
+                    reject_note = str(det.get("reject_reason") or reject_note)
+                    merged = dict(det)
+                    for k in ("location_description", "case_category_description", "case_type_description", "submission_date", "is_copy_enabled"):
+                        if not merged.get(k) and item.get(k):
+                            merged[k] = item[k]
+                    vault.upsert_envelope(merged, account_alias=prof.alias)
+                except Exception as exc:
+                    errors.append(f"details[{eid}]: {exc}")
+                    failed_detail_ids.append(eid)
+
+            summary = (
+                f"Tyler Tech ({eff_portal.upper()}) Envelope #{eid} "
+                f"(Case {cn or 'N/A'}): {prev_status or 'new'} -> {status_now or 'Submitted'}"
+            )
+            if reject_note:
+                summary += f". Clerk note: {reject_note[:180]}"
+            summary = policy.redact_text(summary)
+
+            unseen_ids.append(eid)
+            unseen_incoming.append(
+                {
+                    "item_id": eid,
+                    "case_number": policy.redact_text(cn),
+                    "status": status_now,
+                    "previous_status": prev_status,
+                    "delta_reason": reason,
+                    "updated_at": updated_at,
+                    "summary": summary[:280],
+                }
+            )
+
+        if failed_detail_ids:
+            next_snaps = rollback_failed_snapshot_ids(prev_snaps, next_snaps, failed_detail_ids)
+        save_delta_snapshots(snap_path, next_snaps, account=prof.alias, portal=eff_portal)
+
+        return build_probe_response(
+            account=prof.alias,
+            portal=eff_portal,
+            elapsed_seconds=time.monotonic() - t0,
+            checked_ids=meta["checked_ids"],
+            skipped_ids=meta["skipped_ids"],
+            changed_ids=meta["changed_ids"],
+            unseen_incoming=unseen_incoming,
+            unseen_ids=unseen_ids,
+            full_sweep=force_all,
+            snapshot_path=snap_path,
+            errors=errors,
+        )
+
+    if client is not None:
+        return _run_with_client(client)
+    with TylerTechClient(store=store, alias=prof.alias) as managed:
+        return _run_with_client(managed)
 
 
 def sync_and_evaluate_watches(

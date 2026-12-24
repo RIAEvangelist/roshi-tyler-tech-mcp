@@ -22,7 +22,7 @@ from .process_identity import apply_current_process_identity
 from .roshi_ecosystem import ensure_canonical_hostname_viable, self_heal_registration_async
 from .setup_window import ensure_account_setup_if_needed, open_setup_window
 from .vault import DocketVault
-from .watcher import WatchRuleStore, sync_and_evaluate_watches
+from .watcher import WatchRuleStore, delta_probe_envelopes, sync_and_evaluate_watches
 
 
 def _print_json(data: Any) -> None:
@@ -59,6 +59,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--download-docs", action="store_true", default=True)
     p_sync.add_argument("--download-originals", action="store_true", default=False)
     p_sync.add_argument("--max-pages", type=int, default=3)
+
+    p_watch = sub.add_parser("watch", help="Watch rules & cheap read-only delta probe (Emissary-compatible JSON)")
+    wt_sub = p_watch.add_subparsers(dest="watch_action", required=True)
+    wt_sub.add_parser("list", help="List configured watch rules")
+    wt_prb = wt_sub.add_parser("probe", help="Run cheap SHA-256 delta probe over Tyler Tech envelope summaries")
+    wt_prb.add_argument("--account", default="")
+    wt_prb.add_argument("--portal", default="")
+    wt_prb.add_argument("--case", dest="case_number", default="")
+    wt_prb.add_argument("--page-size", type=int, default=50)
+    wt_prb.add_argument("--max-pages", type=int, default=1)
+    wt_prb.add_argument("--force-all", action="store_true")
+    wt_prb.add_argument("--fetch-details", action="store_true")
+    wt_prb.add_argument("--snapshot-path", default="")
+    wt_tog = wt_sub.add_parser("toggle", help="Enable or disable a watch rule")
+    wt_tog.add_argument("rule_id")
+    wt_tog_grp = wt_tog.add_mutually_exclusive_group(required=True)
+    wt_tog_grp.add_argument("--enable", action="store_true")
+    wt_tog_grp.add_argument("--disable", action="store_true")
+    wt_del = wt_sub.add_parser("delete", help="Delete a watch rule")
+    wt_del.add_argument("rule_id")
 
     p_env = sub.add_parser("envelopes", help="List vaulted envelopes")
     p_env.add_argument("--status", default="")
@@ -158,6 +178,35 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+    if args.cmd == "watch":
+        if args.watch_action == "list":
+            _print_json({"count": len(rule_store.list_rules()), "rules": [r.to_dict() for r in rule_store.list_rules()]})
+            return 0
+        if args.watch_action == "probe":
+            _print_json(
+                delta_probe_envelopes(
+                    store=store,
+                    vault=vault,
+                    policy_store=policy_store,
+                    rule_store=rule_store,
+                    account=args.account,
+                    case_number=args.case_number,
+                    portal=args.portal,
+                    page_size=args.page_size,
+                    max_pages=args.max_pages,
+                    force_all=bool(args.force_all),
+                    fetch_details_for_changed=bool(args.fetch_details),
+                    snapshot_path=args.snapshot_path or None,
+                )
+            )
+            return 0
+        if args.watch_action == "toggle":
+            updated = rule_store.set_enabled(args.rule_id, bool(args.enable))
+            _print_json({"updated": updated is not None, "rule": updated.to_dict() if updated else None})
+            return 0
+        if args.watch_action == "delete":
+            _print_json(rule_store.remove_rule_with_meta(args.rule_id))
+            return 0
     if args.cmd == "envelopes":
         _print_json(vault.list_envelopes(status=args.status, case_number=args.case, limit=args.limit))
         return 0

@@ -40,7 +40,7 @@ from .policy import PolicyStore
 from .roshi_ecosystem import ecosystem_status, self_heal_registration_async
 from .setup_window import get_desktop_session_info, open_setup_window
 from .vault import DocketVault
-from .watcher import WatchRuleStore, sync_and_evaluate_watches
+from .watcher import WatchRuleStore, delta_probe_envelopes, sync_and_evaluate_watches
 from .wizard import TylerEnvelopeWizard
 
 mcp = _MCPServer(
@@ -849,9 +849,16 @@ def manage_watch_rules(
     notify_speech: bool = False,
     webhook_url: str = "",
     enabled: bool = True,
+    cadence: bool | dict[str, Any] = False,
+    auto_star: bool = False,
+    conversation_id: str = "",
+    force_all: bool = False,
+    fetch_details_for_changed: bool = False,
+    page_size: int = 50,
+    max_pages: int = 1,
 ) -> dict[str, Any]:
-    """Manage automated court clerk watch rules (`list`, `add`, `remove`, `enable`, `disable`)."""
-    _, _, _, rule_store, _ = _stores()
+    """Manage automated court clerk watch rules (`list`, `add`, `remove`, `enable`, `disable`, `toggle`, `delta_probe`)."""
+    store, vault, policy_store, rule_store, _ = _stores()
     act = (action or "list").strip().lower()
     if act == "list":
         rules = rule_store.list_rules()
@@ -867,16 +874,37 @@ def manage_watch_rules(
             "notify_speech": notify_speech,
             "webhook_url": webhook_url,
             "enabled": enabled,
+            "cadence": cadence,
+            "auto_star": auto_star,
+            "conversation_id": conversation_id or None,
         }
         if trigger_statuses is not None:
             kwargs["trigger_statuses"] = trigger_statuses
         r = rule_store.add_rule(**kwargs)
         return {"added": True, "rule": r.to_dict()}
-    if act == "remove":
-        return {"removed": rule_store.remove_rule(rule_id), "rule_id": rule_id}
-    if act in ("enable", "disable"):
-        updated = rule_store.set_enabled(rule_id, act == "enable")
-        return {"updated": updated is not None, "rule": updated.to_dict() if updated else None}
+    if act in ("remove", "delete"):
+        return rule_store.remove_rule_with_meta(rule_id)
+    if act in ("enable", "disable", "toggle"):
+        target_enabled = (act == "enable") if act in ("enable", "disable") else bool(enabled)
+        updated = rule_store.set_enabled(rule_id, target_enabled)
+        out: dict[str, Any] = {"updated": updated is not None, "rule": updated.to_dict() if updated else None}
+        if not target_enabled and rule_store.last_auto_unstar is not None:
+            out["auto_unstar"] = rule_store.last_auto_unstar
+        return out
+    if act == "delta_probe":
+        return delta_probe_envelopes(
+            store=store,
+            vault=vault,
+            policy_store=policy_store,
+            rule_store=rule_store,
+            account=account,
+            case_number=case_number_filter,
+            portal=portal_filter,
+            page_size=page_size,
+            max_pages=max_pages,
+            force_all=force_all,
+            fetch_details_for_changed=fetch_details_for_changed,
+        )
     raise ValueError(f"Unknown watch rule action: {action!r}")
 
 
