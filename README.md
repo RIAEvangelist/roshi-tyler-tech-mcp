@@ -165,6 +165,22 @@ roshi-tyler-tech-cli hosting disable-intranet
 roshi-tyler-tech-cli heal-host --elevate
 ```
 
+## Accessibility & Internationalization (WAI-ARIA 1.2 + 10 Locales)
+
+The documentation site ([`site/app.js`](site/app.js)), local Tyler Tech Studio ([`tyler_tech_mcp/dashboard.py`](tyler_tech_mcp/dashboard.py)), and Intranet sign-in gate ([`tyler_tech_mcp/lan_share.py`](tyler_tech_mcp/lan_share.py)) support standards-based accessibility and localization:
+
+- **WAI-ARIA 1.2 & Keyboard Ergonomics:** Semantic landmarks, skip-to-content navigation, accessible labels/live status announcements, and keyboard focus management.
+- **10 Languages with RTL Support (`Intl.Locale`):** Browser auto-detection and switcher support for `en`, `es`, `fr`, `de`, `pt`, `ar` (RTL `dir="rtl"`), `zh`, `ja`, `hi`, and `vi`.
+
+## The Wizard Nexus & Roshi Ecosystem
+
+**Roshi's Tyler Tech MCP** is built by **RIAEvangelist (Roshi)** as part of **The Wizard Nexus (TWiN)** local-first AI & litigation transparency ecosystem:
+
+- **The Wizard Nexus:** [https://thewizardnexus.com/](https://thewizardnexus.com/) · **Technology & Architecture:** [https://thewizardnexus.com/technology.html](https://thewizardnexus.com/technology.html)
+- **Roshi MCP Environment & Storefront:** [https://roshi.thewizardnexus.com/](https://roshi.thewizardnexus.com/)
+- **Companion TWiN Platforms:** **Redress** ([https://redress.thewizardnexus.com/](https://redress.thewizardnexus.com/)) · **Sentinel** ([https://sentinel.thewizardnexus.com/](https://sentinel.thewizardnexus.com/)) · **PreCrisis** ([https://precrisis.ai/](https://precrisis.ai/))
+- **Documentation Site:** [https://riaevangelist.github.io/roshi-tyler-tech-mcp/](https://riaevangelist.github.io/roshi-tyler-tech-mcp/)
+
 ## License
 
-MIT © 2026 RIAEvangelist (Roshi)
+MIT © 2026 RIAEvangelist (Roshi) — see [LICENSE](LICENSE). Commercial storefront & ecosystem information: [https://roshi.thewizardnexus.com/](https://roshi.thewizardnexus.com/).
