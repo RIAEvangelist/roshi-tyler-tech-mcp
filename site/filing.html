@@ -8,23 +8,25 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <nav class="topbar">
-    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" />Roshi's Tyler Tech MCP</a>
-    <div class="nav-links">
-      <a href="index.html">Overview</a>
-      <a class="active" href="filing.html">Filing &amp; eService</a>
-      <a href="monitoring.html">Monitoring &amp; OCR</a>
-      <a href="tools.html">MCP Tools</a>
-      <a href="cli.html">CLI &amp; Hosts</a>
-      <a href="security.html">Security &amp; Policy</a>
-      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub ↗</a>
-    </div>
-  </nav>
-  <main>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to main content</a>
+  <header class="topbar">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="" />Roshi's Tyler Tech MCP</a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="index.html" data-i18n="nav_overview">Overview</a>
+      <a class="active" aria-current="page" href="filing.html" data-i18n="nav_filing">Filing &amp; eService</a>
+      <a href="monitoring.html" data-i18n="nav_monitoring">Monitoring &amp; OCR</a>
+      <a href="tools.html" data-i18n="nav_tools">MCP Tools</a>
+      <a href="cli.html" data-i18n="nav_cli">CLI &amp; Hosts</a>
+      <a href="security.html" data-i18n="nav_security">Security &amp; Policy</a>
+      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp" data-i18n="nav_github">GitHub ↗</a>
+    </nav>
+  </header>
+  <main id="main-content" tabindex="-1">
     <h1>Multi-State Filing, eService &amp; Copy-Envelope Refiling</h1>
     <p>Every Tyler Technologies Odyssey File &amp; Serve (<code>OfsEfsp</code>) portal shares the same 6-step Angular / Tyler Forge envelope workflow — across California, Texas, Illinois, Georgia, Indiana, Nevada, Washington, North Carolina, Maryland, Minnesota, DC, and custom county portals.</p>
 
     <h2>Draft-First Safety Ladder</h2>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Draft-First Safety Ladder Table">
     <table>
       <thead><tr><th>Mode</th><th>Portal Writes</th><th>Court Fees</th><th>Requirements</th></tr></thead>
       <tbody>
@@ -33,6 +35,7 @@
         <tr><td><code>submit</code></td><td>Live court filing</td><td>Court + EFSP fees (or Waiver)</td><td><code>mode="submit", dry_run=False, confirm_submit=True</code> + policy unlocked &amp; under fee cap</td></tr>
       </tbody>
     </table>
+    </div>
 
     <h2>Tyler-Native Workflows</h2>
     <ul>
@@ -47,5 +50,6 @@
     <strong>100% Local-First Software · v0.1.2</strong> — runs locally at <code>https://roshi.tyler.local/</code> on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
     <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
   </footer>
+  <script src="app.js"></script>
 </body>
 </html>

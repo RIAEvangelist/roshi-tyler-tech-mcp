@@ -104,6 +104,14 @@ DASHBOARD_HTML = """<!doctype html>
       --ok: #34d399;
     }
     * { box-sizing: border-box; }
+    :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    .skip-link {
+      position: fixed; inset-inline-start: 14px; top: -60px; z-index: 9999;
+      padding: 8px 14px; border-radius: 9px; font-size: 12px; font-weight: 700;
+      background: var(--gold); color: #08101c; text-decoration: none;
+    }
+    .skip-link:focus, .skip-link:focus-visible { top: 10px; }
     body {
       margin: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
       background: radial-gradient(circle at top right, rgba(56,189,248,0.09), transparent 40%), var(--bg);
@@ -151,6 +159,7 @@ DASHBOARD_HTML = """<!doctype html>
     .stat-card.cyan .val { color: var(--cyan); }
     .card {
       background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px;
+      overflow-x: auto; max-width: 100%;
     }
     .card h2 { margin: 0 0 12px; font-size: 16px; color: var(--gold); display: flex; justify-content: space-between; align-items: center; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
@@ -230,9 +239,15 @@ DASHBOARD_HTML = """<!doctype html>
     a { color: var(--cyan); text-decoration: none; }
     a:hover { text-decoration: underline; }
     pre.code { background: #060d18; border: 1px solid rgba(148,163,184,0.18); padding: 10px; border-radius: 8px; overflow-x: auto; font-size: 12px; }
+    @media (max-width: 640px) {
+      header { flex-wrap: wrap; padding: 12px 14px; }
+      nav.tabs { padding: 8px 12px; }
+      main { padding: 16px 14px 48px; }
+    }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <header>
     <div class="brand">
       <img src="/assets/logo.png" alt="Roshi's Tyler Tech MCP" />
@@ -248,15 +263,15 @@ DASHBOARD_HTML = """<!doctype html>
     </div>
   </header>
 
-  <nav class="tabs">
-    <button class="active" data-tab="docket" onclick="switchTab('docket')">Docket &amp; Envelopes</button>
+  <nav class="tabs" aria-label="Dashboard Sections">
+    <button class="active" aria-current="page" data-tab="docket" onclick="switchTab('docket')">Docket &amp; Envelopes</button>
     <button data-tab="drafts" onclick="switchTab('drafts')">Drafts &amp; Templates</button>
     <button data-tab="contacts" onclick="switchTab('contacts')">Service Contacts &amp; Payments</button>
     <button data-tab="decisions" onclick="switchTab('decisions')">Decisions Search &amp; OCR</button>
     <button data-tab="accounts" onclick="switchTab('accounts')">Accounts, Policy &amp; Hosting</button>
   </nav>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <div id="globalLoader" class="card hidden">
       <div class="mokugyo-loader">
         <div class="mokugyo-stage">
@@ -400,9 +415,9 @@ DASHBOARD_HTML = """<!doctype html>
     </section>
   </main>
 
-  <div id="installModal" class="modal-backdrop hidden">
+  <div id="installModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="installModalTitle">
     <div class="modal">
-      <h2 style="margin-top:0;color:var(--gold);">Install Roshi's Tyler Tech as a Local Desktop App</h2>
+      <h2 id="installModalTitle" style="margin-top:0;color:var(--gold);">Install Roshi's Tyler Tech as a Local Desktop App</h2>
       <p style="color:var(--muted);font-size:13px;line-height:1.5;">
         Create a native chromeless desktop shortcut for <strong>https://roshi.tyler.local/</strong> so your Court-Clerk Sanctuary launches directly with one click.
       </p>
@@ -461,7 +476,11 @@ DASHBOARD_HTML = """<!doctype html>
     let activeTab = 'docket';
     function switchTab(name) {
       activeTab = name;
-      document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('nav.tabs button').forEach(b => {
+        const on = b.dataset.tab === name;
+        b.classList.toggle('active', on);
+        if (on) { b.setAttribute('aria-current', 'page'); } else { b.removeAttribute('aria-current'); }
+      });
       ['docket','drafts','contacts','decisions','accounts'].forEach(t => {
         document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
       });
@@ -853,6 +872,16 @@ DASHBOARD_HTML = """<!doctype html>
       await api('/api/v1/app/dismiss-install', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
       document.getElementById('installModal').classList.add('hidden');
     }
+
+    (function syncDashboardDocumentLocale() {
+      try {
+        const raw = (Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language || 'en';
+        const base = (typeof Intl !== 'undefined' && Intl.Locale) ? new Intl.Locale(raw).language : String(raw).split('-')[0];
+        const clean = (base || 'en').toLowerCase();
+        document.documentElement.lang = clean;
+        document.documentElement.dir = (clean === 'ar' || clean === 'he') ? 'rtl' : 'ltr';
+      } catch (_) {}
+    })();
 
     (async () => {
       await Promise.all([loadSummary(), loadDocket(), loadExtras(), loadBrowsers(), checkAppInstall()]);

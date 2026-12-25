@@ -8,23 +8,30 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <nav class="topbar">
-    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" />Roshi's Tyler Tech MCP</a>
-    <div class="nav-links">
-      <a href="index.html">Overview</a>
-      <a href="filing.html">Filing &amp; eService</a>
-      <a href="monitoring.html">Monitoring &amp; OCR</a>
-      <a class="active" href="tools.html">MCP Tools</a>
-      <a href="cli.html">CLI &amp; Hosts</a>
-      <a href="security.html">Security &amp; Policy</a>
-      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub ↗</a>
-    </div>
-  </nav>
-  <main>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to main content</a>
+  <header class="topbar">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="" />Roshi's Tyler Tech MCP</a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="index.html" data-i18n="nav_overview">Overview</a>
+      <a href="filing.html" data-i18n="nav_filing">Filing &amp; eService</a>
+      <a href="monitoring.html" data-i18n="nav_monitoring">Monitoring &amp; OCR</a>
+      <a class="active" aria-current="page" href="tools.html" data-i18n="nav_tools">MCP Tools</a>
+      <a href="cli.html" data-i18n="nav_cli">CLI &amp; Hosts</a>
+      <a href="security.html" data-i18n="nav_security">Security &amp; Policy</a>
+      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp" data-i18n="nav_github">GitHub ↗</a>
+    </nav>
+  </header>
+  <main id="main-content" tabindex="-1">
     <h1>MCP Tool Reference (37 Tools · v0.1.2)</h1>
+    <div class="tool-filter-bar">
+      <label for="q" class="sr-only" data-i18n="tool_filter_label">Filter MCP tools</label>
+      <input id="q" type="search" oninput="filterRows()" placeholder="Filter 37 tools by name, envelope, ROA, OCR, or safety…" data-i18n-placeholder="tool_filter_placeholder" />
+      <span id="filter-status" class="tool-filter-count" aria-live="polite" role="status">6 tool categories</span>
+    </div>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="MCP Tools Catalog Table">
     <table>
       <thead><tr><th>Category</th><th>Tools</th></tr></thead>
-      <tbody>
+      <tbody id="tb">
         <tr><td>Diagnostics, Portals &amp; Accounts</td><td><code>tyler_tech_doctor</code>, <code>list_portals</code>, <code>list_accounts</code>, <code>add_account</code>, <code>remove_account</code>, <code>set_default_account</code>, <code>store_credentials</code>, <code>connect_account</code>, <code>open_account_setup</code></td></tr>
         <tr><td>Docket Monitoring &amp; Vault</td><td><code>sync_docket</code>, <code>list_envelopes</code>, <code>get_envelope_details</code>, <code>search_docket</code>, <code>download_envelope_documents</code>, <code>export_docket</code></td></tr>
         <tr><td>Cases, Templates, Contacts &amp; Rules</td><td><code>search_court_cases</code>, <code>list_cases_and_bookmarks</code>, <code>list_drafts</code>, <code>list_templates</code>, <code>list_service_contacts</code>, <code>list_payment_accounts</code>, <code>lookup_court_filing_rules</code>, <code>get_billing_summary</code></td></tr>
@@ -33,10 +40,25 @@
         <tr><td>Automation, Policy, Hosting &amp; PWA</td><td><code>manage_watch_rules</code>, <code>manage_policy</code>, <code>manage_heartbeat</code>, <code>manage_hosting</code>, <code>manage_dashboard</code>, <code>open_dashboard</code></td></tr>
       </tbody>
     </table>
+    </div>
   </main>
+  <script>
+    function filterRows() {
+      const q = (document.getElementById('q').value || '').toLowerCase();
+      let visible = 0;
+      document.querySelectorAll('#tb tr').forEach(tr => {
+        const show = tr.textContent.toLowerCase().includes(q);
+        tr.style.display = show ? '' : 'none';
+        if (show) visible += 1;
+      });
+      const st = document.getElementById('filter-status');
+      if (st) st.textContent = visible + ' matching categories';
+    }
+  </script>
   <footer>
     <strong>100% Local-First Software · v0.1.2</strong> — runs locally at <code>https://roshi.tyler.local/</code> on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
     <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
   </footer>
+  <script src="app.js"></script>
 </body>
 </html>

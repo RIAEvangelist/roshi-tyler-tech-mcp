@@ -8,19 +8,20 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <nav class="topbar">
-    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" />Roshi's Tyler Tech MCP</a>
-    <div class="nav-links">
-      <a class="active" href="index.html">Overview</a>
-      <a href="filing.html">Filing &amp; eService</a>
-      <a href="monitoring.html">Monitoring &amp; OCR</a>
-      <a href="tools.html">MCP Tools</a>
-      <a href="cli.html">CLI &amp; Hosts</a>
-      <a href="security.html">Security &amp; Policy</a>
-      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub ↗</a>
-    </div>
-  </nav>
-  <main>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to main content</a>
+  <header class="topbar">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="" />Roshi's Tyler Tech MCP</a>
+    <nav class="nav-links" aria-label="Primary">
+      <a class="active" aria-current="page" href="index.html" data-i18n="nav_overview">Overview</a>
+      <a href="filing.html" data-i18n="nav_filing">Filing &amp; eService</a>
+      <a href="monitoring.html" data-i18n="nav_monitoring">Monitoring &amp; OCR</a>
+      <a href="tools.html" data-i18n="nav_tools">MCP Tools</a>
+      <a href="cli.html" data-i18n="nav_cli">CLI &amp; Hosts</a>
+      <a href="security.html" data-i18n="nav_security">Security &amp; Policy</a>
+      <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp" data-i18n="nav_github">GitHub ↗</a>
+    </nav>
+  </header>
+  <main id="main-content" tabindex="-1">
     <img class="hero-banner" src="assets/roshi-tyler-tech-mcp-header.png" alt="Roshi's Tyler Tech MCP Sanctuary Banner" />
     <h1>Roshi's Tyler Tech MCP <small style="font-size:0.48em;color:#d4a853;vertical-align:middle;">v0.1.2</small></h1>
     <p>Multi-state <strong>Tyler Technologies Odyssey File &amp; Serve (<code>OfsEfsp</code>)</strong> court eFiling, eService, clerk rejection monitoring, Copy-Envelope refiling, case search, service contacts, filing templates, fee waivers, local PDF OCR, calibrated Decisions search, and a SHA-256 conformed-copy vault — powered by <strong>TWiN's Bridge</strong> zero-prompt browser hydration.</p>
@@ -62,5 +63,6 @@
     <strong>100% Local-First Software · v0.1.2</strong> — runs locally at <code>https://roshi.tyler.local/</code> on your own machine, device, or private server · MIT © 2026 RIAEvangelist (Roshi)<br/>
     <a href="https://github.com/RIAEvangelist/roshi-tyler-tech-mcp">GitHub Repository</a> &middot; <a href="https://pypi.org/project/roshi-tyler-tech-mcp/">PyPI</a> &middot; <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.RIAEvangelist/roshi-tyler-tech-mcp">Official MCP Registry</a> &middot; <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-tyler-tech-mcp">Glama Directory</a>
   </footer>
+  <script src="app.js"></script>
 </body>
 </html>
